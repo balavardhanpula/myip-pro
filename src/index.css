@@ -1,0 +1,263 @@
+@import 'tailwindcss';
+
+:root {
+  --bg: #070d18;
+  --bg-elevated: #0f172a;
+  --bg-soft: #162036;
+  --border: #1e293b;
+  --border-glow: rgba(56, 189, 248, 0.25);
+  --text: #f1f5f9;
+  --muted: #94a3b8;
+  --accent: #38bdf8;
+  --accent-secondary: #818cf8;
+  --accent-dim: #0284c7;
+  --success: #34d399;
+  --warning: #fbbf24;
+  --danger: #f87171;
+  --glow: rgba(56, 189, 248, 0.18);
+  --glow-secondary: rgba(129, 140, 248, 0.15);
+  --panel-inset: rgba(0, 0, 0, 0.45);
+  color-scheme: dark;
+}
+
+[data-theme='light'] {
+  --bg: #f8fafc;
+  --bg-elevated: #ffffff;
+  --bg-soft: #f1f5f9;
+  --border: #e2e8f0;
+  --border-glow: rgba(14, 165, 233, 0.25);
+  --text: #0f172a;
+  --muted: #64748b;
+  --accent: #0284c7;
+  --accent-secondary: #4f46e5;
+  --accent-dim: #0369a1;
+  --success: #059669;
+  --warning: #d97706;
+  --danger: #dc2626;
+  --glow: rgba(2, 132, 199, 0.12);
+  --glow-secondary: rgba(79, 70, 229, 0.1);
+  --panel-inset: rgba(15, 23, 42, 0.05);
+  color-scheme: light;
+}
+
+@theme inline {
+  --font-display: 'Sora', 'Inter', sans-serif;
+  --font-sans: 'IBM Plex Sans', system-ui, -apple-system, sans-serif;
+  --font-mono: 'IBM Plex Mono', ui-monospace, monospace;
+  --color-surface: var(--bg);
+  --color-elevated: var(--bg-elevated);
+  --color-soft: var(--bg-soft);
+  --color-line: var(--border);
+  --color-ink: var(--text);
+  --color-mute: var(--muted);
+  --color-accent: var(--accent);
+  --color-accent-secondary: var(--accent-secondary);
+  --color-accent-dim: var(--accent-dim);
+  --color-success: var(--success);
+  --color-warning: var(--warning);
+  --color-danger: var(--danger);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  min-height: 100%;
+}
+
+body {
+  margin: 0;
+  font-family: var(--font-sans);
+  background: var(--bg);
+  color: var(--text);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+
+::selection {
+  background: color-mix(in srgb, var(--accent) 35%, transparent);
+  color: var(--text);
+}
+
+@keyframes fade-up {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes pulse-dot {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+    box-shadow: 0 0 10px var(--accent);
+  }
+  50% {
+    opacity: 0.4;
+    transform: scale(0.85);
+    box-shadow: 0 0 2px var(--accent);
+  }
+}
+
+@keyframes toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(16px) scale(0.95);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes scanline {
+  0% {
+    transform: translateY(-100%);
+  }
+  100% {
+    transform: translateY(1000%);
+  }
+}
+
+.animate-fade-up {
+  animation: fade-up 0.45s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.animate-stagger-1 {
+  animation-delay: 0.05s;
+}
+
+.animate-stagger-2 {
+  animation-delay: 0.12s;
+}
+
+.animate-stagger-3 {
+  animation-delay: 0.18s;
+}
+
+.animate-pulse-dot {
+  animation: pulse-dot 2.2s ease-in-out infinite;
+}
+
+.animate-toast {
+  animation: toast-in 0.25s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.atmosphere {
+  position: relative;
+  isolation: isolate;
+  background-color: var(--bg);
+}
+
+.atmosphere-bg {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  background-image:
+    radial-gradient(ellipse 70% 40% at 50% -5%, var(--glow), transparent 65%),
+    radial-gradient(ellipse 50% 30% at 85% 20%, var(--glow-secondary), transparent 70%),
+    linear-gradient(color-mix(in srgb, var(--border) 35%, transparent) 1px, transparent 1px),
+    linear-gradient(
+      90deg,
+      color-mix(in srgb, var(--border) 35%, transparent) 1px,
+      transparent 1px
+    );
+  background-size:
+    auto,
+    auto,
+    48px 48px,
+    48px 48px;
+  mask-image: linear-gradient(to bottom, black 0%, black 60%, transparent 95%);
+  -webkit-mask-image: linear-gradient(to bottom, black 0%, black 60%, transparent 95%);
+}
+
+.atmosphere-bg::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  opacity: 0.035;
+  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='4' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+}
+
+.atmosphere-content {
+  position: relative;
+  z-index: 1;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    scroll-behavior: auto !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/* Futuristic HUD Panel */
+.ip-panel {
+  position: relative;
+  border: 1px solid color-mix(in srgb, var(--border) 85%, var(--accent) 15%);
+  background:
+    linear-gradient(
+      165deg,
+      color-mix(in srgb, var(--bg-elevated) 92%, var(--accent) 8%) 0%,
+      var(--bg-elevated) 50%,
+      color-mix(in srgb, var(--bg-elevated) 95%, var(--accent-secondary) 5%) 100%
+    );
+  box-shadow:
+    inset 0 1px 1px color-mix(in srgb, var(--accent) 30%, transparent),
+    0 20px 40px -20px var(--panel-inset);
+  backdrop-filter: blur(12px);
+}
+
+.ip-panel-refreshing {
+  opacity: 0.75;
+  transition: opacity 0.2s ease;
+}
+
+.hud-card {
+  border: 1px solid var(--border);
+  background: color-mix(in srgb, var(--bg-elevated) 95%, transparent);
+  backdrop-filter: blur(8px);
+  transition: all 0.25s ease;
+}
+
+.hud-card:hover {
+  border-color: color-mix(in srgb, var(--border) 60%, var(--accent) 40%);
+  box-shadow: 0 8px 24px -12px var(--glow);
+}
+
+.hud-tab-active {
+  background: color-mix(in srgb, var(--accent) 15%, var(--bg-soft));
+  color: var(--text);
+  border-color: var(--accent);
+  box-shadow: 0 0 12px var(--glow);
+}
+
+.hud-pill {
+  border: 1px solid var(--border);
+  background: var(--bg-soft);
+  color: var(--muted);
+  transition: all 0.15s ease;
+}
+
+.hud-pill:hover {
+  border-color: var(--accent-dim);
+  color: var(--text);
+}
