@@ -13,10 +13,19 @@ import {
   HardDriveDownload,
   Timer,
   Activity,
+  Link2,
+  Wrench,
+  CheckCircle2,
+  Play,
+  X,
 } from 'lucide-react'
 import type { Metrics } from '../lib/metrics'
 import { insights, duration } from '../lib/insights'
 import { grade, loadedText, modeLabel, SITE } from '../lib/labels'
+import { advice } from '../lib/advice'
+import { rpm, rpmLevel } from '../lib/scores'
+import { shareFragment } from '../lib/shareLink'
+import { BRAND, ROUTES } from '../lib/routes'
 import './results.css'
 export type Previous = {
   downloadMbps: number | null
@@ -148,9 +157,9 @@ async function share(data: Metrics, score: number, partial: boolean) {
     ctx.fillText(text, x, y)
   }
   // Header
-  write('MyIP Pro', 64, 84, 30, '#56dcfa', 650)
+  write(BRAND, 64, 84, 30, '#56dcfa', 650)
   ctx.font = font(650, 30)
-  const brand = ctx.measureText('MyIP Pro').width
+  const brand = ctx.measureText(BRAND).width
   write('·  ' + modeLabel(data.mode), 64 + brand + 16, 84, 24, '#94a3b8', 500)
   write(
     new Date().toLocaleDateString(undefined, {
@@ -257,18 +266,63 @@ async function share(data: Metrics, score: number, partial: boolean) {
   setTimeout(() => URL.revokeObjectURL(link.href), 2000)
   return 'Results card downloaded'
 }
+/** Full address of a link that opens these results. */
+export function shareUrl(data: Metrics) {
+  const hash = shareFragment(data)
+  return hash ? location.origin + ROUTES.speed.path + hash : null
+}
+
+function Fixes({ data }: { data: Metrics }) {
+  const items = advice(data)
+  return (
+    <section className="fixes">
+      <h3>
+        <Wrench />
+        How to improve
+      </h3>
+      {items.length ? (
+        items.map((a) => (
+          <details key={a.id} open={a.severity === 'high'}>
+            <summary>
+              {a.title}
+              <b data-grade={a.severity === 'high' ? 'Limited' : 'Fair'}>
+                {a.severity === 'high' ? 'Fix first' : 'Worth fixing'}
+              </b>
+              <span aria-hidden="true">+</span>
+            </summary>
+            <p>{a.meaning}</p>
+            <ul>
+              {a.fixes.map((f) => (
+                <li key={f}>{f}</li>
+              ))}
+            </ul>
+          </details>
+        ))
+      ) : (
+        <p className="allGood">
+          <CheckCircle2 />
+          Nothing to fix. Speed, latency and stability all meet our targets.
+        </p>
+      )}
+    </section>
+  )
+}
+
 export function Results({
   data,
   previous,
   historyOn,
   back,
   repeat,
+  shared,
 }: {
   data: Metrics
   previous?: Previous
   historyOn: boolean
   back: () => void
   repeat: () => void
+  /** When set, this is someone else's result opened from a link. */
+  shared?: Date
 }) {
   const [message, status] = useState('')
   const heading = useRef<HTMLHeadingElement>(null)
@@ -279,6 +333,7 @@ export function Results({
   }, [])
   const { score, parts, activities, extra, peak, partial, latency, jitter } =
     insights(data)!
+  const responsiveness = rpm([data.downLatency, data.upLatency])
   const load =
     peak == null
       ? 'Unavailable'
@@ -299,39 +354,75 @@ export function Results({
     <div className="results">
       <div className="resultTitle">
         <h2 tabIndex={-1} ref={heading}>
-          Test complete
+          {shared ? 'Shared result' : 'Test complete'}
         </h2>
         <span>
-          {modeLabel(data.mode)}
-          {data.capped ? ' · Data limit reached' : ''}
+          {shared
+            ? 'Tested ' +
+              shared.toLocaleString(undefined, {
+                dateStyle: 'medium',
+                timeStyle: 'short',
+              })
+            : modeLabel(data.mode) +
+              (data.capped ? ' · Data limit reached' : '')}
         </span>
-        <button className="btn" onClick={back}>
-          <Gauge />
-          Gauge view
-        </button>
-        <button
-          className="btn"
-          onClick={async () => {
-            try {
-              status(await share(data, score, partial))
-            } catch (e) {
-              if ((e as Error).name !== 'AbortError')
-                status('Could not share the card. Try again.')
-            }
-          }}
-        >
-          <Share2 />
-          Share card
-        </button>
-        <button className="btn primary" onClick={repeat}>
-          <RotateCw />
-          Test again
-        </button>
+        {shared ? (
+          <>
+            <button className="btn" onClick={back}>
+              <X />
+              Close
+            </button>
+            <button className="btn primary" onClick={repeat}>
+              <Play />
+              Test your connection
+            </button>
+          </>
+        ) : (
+          <>
+            <button className="btn" onClick={back}>
+              <Gauge />
+              Gauge view
+            </button>
+            <button
+              className="btn"
+              onClick={() => {
+                const url = shareUrl(data)
+                if (!url) return
+                navigator.clipboard.writeText(url).then(
+                  () => status('Link copied'),
+                  () => status('Could not copy the link'),
+                )
+              }}
+            >
+              <Link2 />
+              Copy link
+            </button>
+            <button
+              className="btn"
+              onClick={async () => {
+                try {
+                  status(await share(data, score, partial))
+                } catch (e) {
+                  if ((e as Error).name !== 'AbortError')
+                    status('Could not share the card. Try again.')
+                }
+              }}
+            >
+              <Share2 />
+              Share card
+            </button>
+            <button className="btn primary" onClick={repeat}>
+              <RotateCw />
+              Test again
+            </button>
+          </>
+        )}
       </div>
       <div className="resultNote" role="status">
         {message && message + '. '}
-        Repeating the test uses up to 400 MB. Shared cards exclude addresses and
-        device details.
+        {shared
+          ? 'Someone shared these measurements with you. The link holds only the numbers, no address or device details. A test uses up to 400 MB.'
+          : 'Repeating the test uses up to 400 MB. Shared cards and links exclude addresses and device details.'}
       </div>
       <div className="resultGrid">
         <section className="quality">
@@ -388,7 +479,9 @@ export function Results({
               <p>
                 {values.length > 1
                   ? 'Rolling rate over time'
-                  : 'Too few samples for a graph'}
+                  : shared
+                    ? 'Graphs are not included in shared links'
+                    : 'Too few samples for a graph'}
                 {prior != null
                   ? ' · ' + delta(value, prior) + ' vs previous (Mbps)'
                   : ''}
@@ -415,6 +508,14 @@ export function Results({
               <dt>Under load ↑</dt>
               <dd>{loadedText(data.upLatency, latency)}</dd>
             </div>
+            {responsiveness != null && (
+              <div>
+                <dt>Responsiveness</dt>
+                <dd>
+                  {responsiveness} RPM · {rpmLevel(responsiveness)}
+                </dd>
+              </div>
+            )}
           </dl>
           {previous?.latencyMs != null && (
             <p>{delta(latency, previous.latencyMs)} vs previous (ms)</p>
@@ -471,6 +572,20 @@ export function Results({
               </div>
             ))}
             <p>{talk}</p>
+            {responsiveness != null && (
+              <p className="rpm">
+                Responsiveness <b>{responsiveness} RPM</b>{' '}
+                <b
+                  data-grade={
+                    { High: 'Good', Medium: 'Fair', Low: 'Limited' }[
+                      rpmLevel(responsiveness)
+                    ]
+                  }
+                >
+                  {rpmLevel(responsiveness)}
+                </b>
+              </p>
+            )}
             <details>
               <summary>About this estimate</summary>
               <p>
@@ -479,22 +594,31 @@ export function Results({
                 and the server can affect the result.
                 {partial ? ' Some measurements are missing.' : ''}
               </p>
+              <p>
+                Responsiveness is round trips per minute while the connection is
+                busy (60,000 ÷ average loaded latency), the measure used by
+                Apple's networkQuality. Below 300 is low, 300 to 1,000 medium,
+                and above 1,000 high.
+              </p>
             </details>
           </section>
           <Calculator rate={data.down!} />
         </div>
       </div>
-      <div className="resultNote">
-        {previous
-          ? 'Comparisons use your last saved ' +
-            modeLabel(data.mode).toLowerCase() +
-            ' on this device.'
-          : historyOn
-            ? 'Run another ' +
+      <Fixes data={data} />
+      {!shared && (
+        <div className="resultNote">
+          {previous
+            ? 'Comparisons use your last saved ' +
               modeLabel(data.mode).toLowerCase() +
-              ' to compare results.'
-            : 'Turn on History to compare future tests on this device.'}
-      </div>
+              ' on this device.'
+            : historyOn
+              ? 'Run another ' +
+                modeLabel(data.mode).toLowerCase() +
+                ' to compare results.'
+              : 'Turn on History to compare future tests on this device.'}
+        </div>
+      )}
     </div>
   )
 }

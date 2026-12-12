@@ -214,7 +214,7 @@ button:disabled {
 .top,
 .brand,
 nav,
-nav button,
+nav a,
 .btn,
 .actions,
 .place,
@@ -251,7 +251,7 @@ nav {
   gap: 4px;
   margin-right: auto;
 }
-nav button,
+nav a,
 .btn,
 .link {
   gap: 7px;
@@ -261,12 +261,12 @@ nav button,
   border-radius: 10px;
   transition: 0.18s;
 }
-nav button,
+nav a,
 .btn {
   padding: 10px 13px;
   white-space: nowrap;
 }
-nav button,
+nav a,
 footer,
 .card p,
 .numbers,
@@ -285,12 +285,12 @@ nav svg,
   height: 17px;
   flex: none;
 }
-nav button:hover,
+nav a:hover,
 .btn:hover:enabled {
   background: var(--bg-soft);
   color: var(--text);
 }
-nav button[aria-current],
+nav a[aria-current],
 .btn[aria-pressed='true'] {
   background: color-mix(in srgb, var(--accent) 11%, transparent);
   color: var(--accent);
@@ -467,7 +467,7 @@ code {
 .cards,
 .compare {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 18px;
 }
 .card,
@@ -596,14 +596,8 @@ footer details {
     overflow-x: auto;
     scrollbar-width: none;
   }
-  nav button {
+  nav a {
     flex: 1;
-  }
-  .cards {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-  .cards .card:last-child {
-    grid-column: span 2;
   }
 }
 @media (max-width: 760px) {
@@ -620,7 +614,7 @@ footer details {
   .brand {
     font-size: 20px;
   }
-  nav button {
+  nav a {
     font-size: 12px;
     padding: 9px;
   }
@@ -647,9 +641,6 @@ footer details {
   .place {
     margin-top: 20px;
     padding-top: 16px;
-  }
-  .cards .card:last-child {
-    grid-column: auto;
   }
   .card {
     padding: 18px;
@@ -684,9 +675,9 @@ footer details {
 @media (max-width: 600px) {
   nav {
     display: grid;
-    grid-template-columns: repeat(3, 1fr);
+    grid-template-columns: repeat(4, 1fr);
   }
-  nav button {
+  nav a {
     padding: 8px 2px;
     gap: 5px;
   }
@@ -1655,7 +1646,7 @@ footer kbd {
 }
 /* Comfortable touch targets on touch screens. */
 @media (pointer: coarse) {
-  nav button,
+  nav a,
   .btn,
   .link,
   .miniLink,
@@ -1667,5 +1658,266 @@ footer kbd {
   .card summary {
     display: inline-flex;
     align-items: center;
+  }
+}
+
+nav a {
+  text-decoration: none;
+}
+/* Speed, Responsiveness and Privacy at a glance */
+.scores {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 18px;
+}
+.scoreTile {
+  --tone: var(--muted);
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 16px 18px;
+  text-align: left;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  border-radius: 20px;
+  min-width: 0;
+  transition: 0.18s;
+}
+.scoreTile:hover {
+  border-color: color-mix(in srgb, var(--tone) 45%, var(--border));
+}
+.scoreTile:is([data-grade='Excellent'], [data-grade='Good']) {
+  --tone: var(--success);
+}
+.scoreTile[data-grade='Fair'] {
+  --tone: var(--warning);
+}
+.scoreTile[data-grade='Limited'] {
+  --tone: var(--danger);
+}
+.scoreRingWrap {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 52px;
+  height: 52px;
+  flex: none;
+}
+.scoreRingWrap strong {
+  position: absolute;
+  font-size: 16px;
+  font-weight: 620;
+  letter-spacing: -0.5px;
+}
+.miniRing {
+  width: 52px;
+  height: 52px;
+  rotate: -90deg;
+  fill: none;
+  stroke-width: 4;
+  stroke-linecap: round;
+}
+.miniRing circle:first-child {
+  stroke: var(--border);
+}
+.miniRing circle + circle {
+  stroke: var(--tone);
+}
+.scoreText {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+.scoreLabel {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-weight: 600;
+  font-size: 14px;
+}
+.scoreLabel svg {
+  width: 16px;
+  height: 16px;
+  color: var(--accent);
+}
+.scoreLabel b {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--tone);
+  background: color-mix(in srgb, var(--tone) 12%, transparent);
+  border-radius: 20px;
+  padding: 2px 8px;
+}
+.scoreText small {
+  color: var(--muted);
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.scoreTile .chev {
+  width: 16px;
+  height: 16px;
+  margin-left: auto;
+  color: var(--muted);
+  flex: none;
+}
+/* VPN and proxy check */
+.consistency {
+  font-size: 13px;
+  color: var(--muted);
+}
+.consistency b {
+  color: var(--text);
+  font-size: 18px;
+  font-weight: 620;
+}
+.vpn .verdict {
+  margin: 14px 0 6px;
+  font-size: 14px;
+}
+.vpn .verdict strong {
+  color: var(--text);
+  font-weight: 600;
+}
+.signals {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  column-gap: 28px;
+}
+.signals li {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 13px 0;
+  border-top: 1px solid var(--border);
+  font-size: 14px;
+  min-width: 0;
+}
+.signals li > div {
+  min-width: 0;
+}
+.signals small {
+  display: block;
+  color: var(--muted);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.signals b {
+  margin-left: auto;
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+  border-radius: 20px;
+  padding: 3px 9px;
+  color: var(--tone, var(--muted));
+  background: color-mix(in srgb, var(--tone, var(--muted)) 12%, transparent);
+}
+.signals [data-status='ok'],
+.ipv6 [data-status='ok'] {
+  --tone: var(--success);
+}
+.signals [data-status='flag'],
+.ipv6 [data-status='flag'] {
+  --tone: var(--danger);
+}
+.signals [data-status='info'] {
+  --tone: var(--warning);
+}
+.signals [data-status='unknown'],
+.ipv6 [data-status='unknown'] {
+  --tone: var(--muted);
+}
+.card .signals svg {
+  color: var(--tone);
+  width: 18px;
+  height: 18px;
+}
+.ipv6 .finding[data-status] svg {
+  color: var(--tone);
+}
+.ipv6 .finding[data-status] b {
+  color: var(--tone);
+}
+/* IPv6 score inside the orb */
+.score10 {
+  grid-auto-flow: row;
+  align-content: center;
+  gap: 0;
+}
+.score10 strong {
+  font-size: 44px;
+  font-weight: 640;
+  line-height: 1;
+  letter-spacing: -1.5px;
+  color: var(--text);
+}
+.score10 span {
+  font-size: 13px;
+  color: var(--muted);
+  text-align: center;
+}
+@media (max-width: 1100px) {
+  .scores {
+    gap: 12px;
+  }
+  .scoreTile {
+    padding: 14px;
+    gap: 10px;
+  }
+  .scoreTile .chev {
+    display: none;
+  }
+}
+@media (max-width: 760px) {
+  .scores {
+    gap: 8px;
+  }
+  .scoreTile {
+    flex-direction: column;
+    gap: 6px;
+    padding: 12px 6px;
+    border-radius: 16px;
+    text-align: center;
+  }
+  .scoreText {
+    justify-items: center;
+  }
+  .scoreLabel {
+    font-size: 11.5px;
+    letter-spacing: -0.2px;
+    gap: 4px;
+  }
+  .scoreLabel svg,
+  .scoreLabel b,
+  .scoreText small {
+    display: none;
+  }
+  .signals {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+/* Seven tabs share the header row on wide screens. */
+.brand {
+  flex: none;
+}
+@media (min-width: 1101px) {
+  nav {
+    gap: 2px;
+    min-width: 0;
+  }
+  nav a {
+    padding: 10px 9px;
+  }
+  .top .btn span {
+    display: none;
+  }
+}
+@media (min-width: 1101px) and (max-width: 1260px) {
+  .searchBtn kbd {
+    display: none;
   }
 }

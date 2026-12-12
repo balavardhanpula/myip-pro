@@ -33,6 +33,9 @@ import {
   ClipboardCopy,
   ScanLine,
   Play,
+  Waypoints,
+  Lock,
+  Link2,
 } from 'lucide-react'
 import { Speed, Plot, type Phase, type SpeedControl } from './components/Speed'
 import { ExportMenu, History, useHistory } from './components/Reports'
@@ -52,6 +55,29 @@ import { checkWebRtcLeaks, type WebRtcResult } from './lib/webrtcLeak'
 import { shouldHandleCopyShortcut } from './lib/diagnosticStatus'
 import { runDnsBenchmark, type DnsPingResult } from './lib/dnsBenchmark'
 import { downloadJson, downloadPdf, summaryText } from './lib/report'
+import { Results, shareUrl } from './components/Results'
+import { ScoreSummary } from './components/ScoreSummary'
+import { VpnPanel } from './components/VpnPanel'
+import { Ipv6Panel } from './components/Ipv6Panel'
+import {
+  fetchConnection,
+  fetchPrefix,
+  fetchReverseDns,
+  type ConnectionFacts,
+  type Lookup,
+} from './lib/connection'
+import { testIpv6, type Ipv6Readiness } from './lib/ipv6'
+import { vpnSignals, vpnVerdict } from './lib/vpnCheck'
+import { unexpectedPublicIps } from './lib/webrtcLeak'
+import { privacyScore, responsivenessScore, speedScore } from './lib/scores'
+import { readFragment, sharedMetrics, type SharedResult } from './lib/shareLink'
+import {
+  BRAND,
+  ORIGIN,
+  ROUTES,
+  routeFromPath,
+  type RouteId,
+} from './lib/routes'
 
 // The globe and its map data load after the first paint.
 const GlobeComponent = lazy(() => import('./components/Globe'))
@@ -61,10 +87,38 @@ const tabs = [
   ['speed', 'Speed test', Gauge],
   ['webrtc', 'Privacy', Shield],
   ['dns', 'DNS', Globe2],
+  ['ipv6', 'IPv6', Waypoints],
   ['cli', 'Commands', Terminal],
   ['history', 'History', Clock],
 ] as const
-type TabId = (typeof tabs)[number][0]
+type TabId = RouteId
+
+/** Text shown for a lookup that may be pending, empty or failed. */
+function lookupText<T>(
+  l: Lookup<T> | undefined,
+  show: (v: T) => string,
+  none: string,
+) {
+  return l === undefined
+    ? undefined
+    : l.state === 'ok'
+      ? show(l.value)
+      : l.state === 'none'
+        ? none
+        : 'Unavailable'
+}
+
+/** Point the title, description and canonical link at the current tool. */
+function applyRouteMeta(id: TabId) {
+  const route = ROUTES[id]
+  document.title = route.title
+  document
+    .querySelector('meta[name="description"]')
+    ?.setAttribute('content', route.description)
+  document
+    .querySelector('link[rel="canonical"]')
+    ?.setAttribute('href', ORIGIN + route.path)
+}
 
 type Theme = 'dark' | 'light'
 
@@ -80,7 +134,15 @@ function getInitialTheme(): Theme {
 
 export default function App() {
   const [theme, setTheme] = useState<Theme>(getInitialTheme)
-  const [activeTab, setActiveTab] = useState<TabId>('overview')
+  // A shared result link (#r=…) opens on the Speed tab.
+  const [shared, setShared] = useState<SharedResult | null>(() =>
+    readFragment(window.location.hash),
+  )
+  const [activeTab, setActiveTab] = useState<TabId>(() =>
+    readFragment(window.location.hash)
+      ? 'speed'
+      : routeFromPath(window.location.pathname),
+  )
   const [info, setInfo] = useState<NetworkInfo | null>(null)
   const [loading, setLoading] = useState(true)
   const [webrtc, setWebrtc] = useState<WebRtcResult | null>(null)
@@ -104,6 +166,14 @@ export default function App() {
   // DNS results live here so they survive tab changes.
   const [dns, setDns] = useState<DnsPingResult[] | null>(null)
   const [dnsTesting, setDnsTesting] = useState(false)
+  const [ipv6, setIpv6] = useState<Ipv6Readiness | null>(null)
+  const [ipv6Testing, setIpv6Testing] = useState(false)
+  // undefined while pending, null when Cloudflare could not be reached.
+  const [conn, setConn] = useState<ConnectionFacts | null | undefined>()
+  const [prefix, setPrefix] = useState<
+    Lookup<{ prefix: string; asns: string[] }> | undefined
+  >()
+  const [rdns, setRdns] = useState<Lookup<string> | undefined>()
   const guard = useRef(false)
   const toastTimer = useRef<number | undefined>(undefined)
 
@@ -128,10 +198,24 @@ export default function App() {
     setLoading(true)
     setInfo(null)
     setError(null)
+    setPrefix(undefined)
+    setRdns(undefined)
+    setConn(undefined)
+    void fetchConnection().then(setConn)
     try {
       const result = await fetchNetworkInfo(getDeviceInfo())
       setInfo(result)
+      const ip = result.ipv4 ?? result.ipv6
+      if (ip) {
+        void fetchPrefix(ip).then(setPrefix)
+        void fetchReverseDns(ip).then(setRdns)
+      } else {
+        setPrefix({ state: 'error' })
+        setRdns({ state: 'error' })
+      }
     } catch (err) {
+      setPrefix({ state: 'error' })
+      setRdns({ state: 'error' })
       const message =
         err instanceof NetworkFetchError
           ? err.message
@@ -199,6 +283,31 @@ export default function App() {
     if (activeTab === 'dns' && !dns && !dnsTesting) void runDns()
   }, [activeTab, dns, dnsTesting, runDns])
 
+  const runIpv6 = useCallback(async () => {
+    setIpv6Testing(true)
+    try {
+      setIpv6(await testIpv6())
+    } finally {
+      setIpv6Testing(false)
+    }
+  }, [])
+
+  useEffect(() => {
+    if (activeTab === 'ipv6' && !ipv6 && !ipv6Testing) void runIpv6()
+  }, [activeTab, ipv6, ipv6Testing, runIpv6])
+
+  // Each tool has its own address, title and description.
+  useEffect(() => applyRouteMeta(activeTab), [activeTab])
+  useEffect(() => {
+    const onPop = () => {
+      setActiveTab(routeFromPath(window.location.pathname))
+      const fromLink = readFragment(window.location.hash)
+      if (fromLink) setShared(fromLink)
+    }
+    window.addEventListener('popstate', onPop)
+    return () => window.removeEventListener('popstate', onPop)
+  }, [])
+
   const copy = useCallback(() => {
     if (hidden) {
       showToast('Reveal details first')
@@ -248,7 +357,13 @@ export default function App() {
   const goTo = useCallback((id: TabId) => {
     setActiveTab(id)
     announce(tabs.find(([t]) => t === id)![1] + ' view')
+    if (window.location.pathname !== ROUTES[id].path)
+      window.history.pushState(null, '', ROUTES[id].path)
   }, [])
+  function closeShared() {
+    setShared(null)
+    window.history.replaceState(null, '', window.location.pathname)
+  }
 
   const history = useHistory(info, showToast)
   const address = info?.ipv4 ?? info?.ipv6
@@ -260,6 +375,40 @@ export default function App() {
   const reportMetrics = lastRun ?? quick
   const { latency, jitter } = stats(reportMetrics.samples)
   const speedRunning = ['ping', 'down', 'up'].includes(speedPhase)
+  const seen = [info?.ipv4, info?.ipv6]
+  const vpnLoading =
+    loading || webrtcScanning || conn === undefined || rdns === undefined
+  const vpn = useMemo(
+    () =>
+      info
+        ? vpnVerdict(
+            vpnSignals({
+              ipTimezone: info.timezone,
+              browserTimezone: device.timezone,
+              countryCode: info.countryCode,
+              languages: navigator.languages?.length
+                ? [...navigator.languages]
+                : [navigator.language],
+              provider: info.isp ?? info.org,
+              flagged: info.isProxyOrHosting ?? null,
+              webrtcMismatch:
+                webrtc?.supported && webrtc.candidatesCount
+                  ? unexpectedPublicIps(webrtc.publicIps, [
+                      info.ipv4,
+                      info.ipv6,
+                    ])
+                  : null,
+              warp: conn?.warp ?? null,
+              reverseDns: rdns?.state === 'ok' ? rdns.value : null,
+            }),
+          )
+        : null,
+    [info, device, webrtc, conn, rdns],
+  )
+  const privacy = webrtcScanning
+    ? { value: null, note: 'Checking WebRTC…', issues: [] }
+    : privacyScore(webrtc, seen, info?.ipv6 ?? null)
+  const resultLink = lastRun ? shareUrl(lastRun) : null
   const toggle = () => setTheme(theme === 'dark' ? 'light' : 'dark')
   const coords =
     info?.latitude != null && info.longitude != null
@@ -277,19 +426,20 @@ export default function App() {
     goTo('speed')
     speedControl.current?.run(full)
   }
+  /** Rows of [label, value, pending?]. Pending defaults to the IP lookup. */
   function details(
-    rows: (string | null | undefined)[][],
+    rows: [string, string | null | undefined, boolean?][],
     { privateData = true } = {},
   ) {
     return (
       <dl>
-        {rows.map(([k, v]) => (
+        {rows.map(([k, v, pending = loading]) => (
           <div key={k}>
             <dt>{k}</dt>
             <dd>
               {hidden && privateData ? (
                 '••••••'
-              ) : loading && privateData ? (
+              ) : pending && privateData ? (
                 <span className="skeleton line" aria-label="Loading" />
               ) : (
                 v || 'Unavailable'
@@ -310,7 +460,7 @@ export default function App() {
         icon: Icon,
         keywords:
           id === 'webrtc'
-            ? ['webrtc', 'leak', 'vpn']
+            ? ['webrtc', 'leak', 'vpn', 'proxy', 'tor']
             : id === 'cli'
               ? ['terminal', 'curl', 'cli']
               : id === 'dns'
@@ -366,6 +516,22 @@ export default function App() {
           showToast('PDF unavailable. Try JSON instead.'),
         ),
     },
+    ...(resultLink
+      ? [
+          {
+            id: 'copy-link',
+            label: 'Copy result link',
+            group: 'Actions',
+            icon: Link2,
+            keywords: ['share', 'url'],
+            run: () =>
+              void navigator.clipboard.writeText(resultLink).then(
+                () => showToast('Result link copied'),
+                () => showToast('Copy unavailable'),
+              ),
+          } satisfies CommandItem,
+        ]
+      : []),
     {
       id: 'json',
       label: 'Download JSON report',
@@ -383,6 +549,17 @@ export default function App() {
       run: () => {
         goTo('webrtc')
         void scanWebRtc()
+      },
+    },
+    {
+      id: 'ipv6-test',
+      label: 'Run IPv6 test',
+      group: 'Actions',
+      icon: Waypoints,
+      keywords: ['ipv6', 'dual stack'],
+      run: () => {
+        goTo('ipv6')
+        void runIpv6()
       },
     },
     {
@@ -457,17 +634,23 @@ export default function App() {
           <img src="/favicon.svg" alt="" />
           MyIP <b>Pro</b>
         </div>
-        <h1 className="sr-only">MyIP Pro network diagnostics</h1>
+        <h1 className="sr-only">{BRAND} network diagnostics</h1>
         <nav aria-label="Sections">
           {tabs.map(([id, title, Icon]) => (
-            <button
+            <a
               key={id}
+              href={ROUTES[id].path}
               aria-current={activeTab === id ? 'page' : undefined}
-              onClick={() => goTo(id)}
+              onClick={(e) => {
+                // Let modified clicks open a new tab.
+                if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return
+                e.preventDefault()
+                goTo(id)
+              }}
             >
               <Icon aria-hidden="true" />
               {title}
-            </button>
+            </a>
           ))}
         </nav>
         <CommandMenu commands={commands} />
@@ -509,7 +692,21 @@ export default function App() {
       </p>
       <main className="stack" id="main" tabIndex={-1}>
         {/* Kept mounted so a running test survives tab changes. */}
-        <div className="view" hidden={activeTab !== 'speed'}>
+        {shared && activeTab === 'speed' && (
+          <div className="view">
+            <Results
+              data={sharedMetrics(shared)}
+              shared={shared.at}
+              historyOn={false}
+              back={closeShared}
+              repeat={() => {
+                closeShared()
+                speedControl.current?.run(true)
+              }}
+            />
+          </div>
+        )}
+        <div className="view" hidden={activeTab !== 'speed' || Boolean(shared)}>
           <h2 className="sr-only">Speed test</h2>
           <Speed
             previous={history.items?.find(
@@ -646,6 +843,13 @@ export default function App() {
                     </small>
                   </div>
                 </section>
+                <ScoreSummary
+                  speed={speedScore(lastRun)}
+                  responsiveness={responsivenessScore(lastRun)}
+                  privacy={privacy}
+                  openSpeed={() => goTo('speed')}
+                  openPrivacy={() => goTo('webrtc')}
+                />
                 <div className="cards">
                   <section className="card">
                     <h2>
@@ -654,16 +858,31 @@ export default function App() {
                     </h2>
                     {details([
                       ['Provider', info?.isp],
-                      ...(sameOrg ? [] : [['Organization', info?.org]]),
+                      ...(sameOrg
+                        ? []
+                        : [['Organization', info?.org] as [string, string]]),
                       ['ASN', info?.asn],
+                      [
+                        'Network prefix',
+                        lookupText(prefix, (p) => p.prefix, 'Not announced'),
+                        prefix === undefined,
+                      ],
+                      [
+                        'Reverse DNS',
+                        lookupText(rdns, (h) => h, 'None'),
+                        rdns === undefined,
+                      ],
                       ['Timezone', info?.timezone],
                       [
-                        'Proxy / hosting',
-                        info?.isProxyOrHosting == null
-                          ? 'Unknown'
-                          : info.isProxyOrHosting
-                            ? 'Flagged'
-                            : 'Not flagged',
+                        'VPN / proxy',
+                        vpn && !vpnLoading
+                          ? {
+                              direct: 'Not detected',
+                              possible: 'Possible',
+                              likely: 'Likely',
+                            }[vpn.verdict]
+                          : undefined,
+                        vpnLoading,
                       ],
                     ])}
                     <details>
@@ -671,13 +890,17 @@ export default function App() {
                       <p>
                         <b>Provider</b> is the company that owns your public
                         address, usually your ISP or VPN. <b>ASN</b> is the
-                        network number it routes under. <b>Proxy / hosting</b>{' '}
-                        shows whether the address belongs to a data center,
-                        proxy or VPN, when the lookup service reports it.{' '}
-                        <b>IPv6</b> is the newer address format. Many networks
-                        have both.
+                        network number it routes under, and the{' '}
+                        <b>network prefix</b> is the block of addresses it
+                        announces. <b>Reverse DNS</b> is the hostname your
+                        provider gives the address. <b>VPN / proxy</b> sums up
+                        the checks on the Privacy tab. <b>IPv6</b> is the newer
+                        address format. Many networks have both.
                       </p>
                     </details>
+                    <button className="link" onClick={() => goTo('webrtc')}>
+                      VPN &amp; leak checks <ChevronRight />
+                    </button>
                     {!hidden && coords && (
                       <button
                         className="link"
@@ -691,6 +914,67 @@ export default function App() {
                         Copy coordinates <Copy />
                       </button>
                     )}
+                  </section>
+                  <section className="card">
+                    <h2>
+                      <Lock />
+                      Connection
+                    </h2>
+                    {details([
+                      [
+                        'Cloudflare data centre',
+                        conn === null ? 'Unavailable' : conn?.colo,
+                        conn === undefined,
+                      ],
+                      [
+                        'HTTP version',
+                        conn === null ? 'Unavailable' : conn?.http,
+                        conn === undefined,
+                      ],
+                      [
+                        'TLS version',
+                        conn === null ? 'Unavailable' : conn?.tls,
+                        conn === undefined,
+                      ],
+                      [
+                        'Post-quantum encryption',
+                        conn == null
+                          ? conn === null
+                            ? 'Unavailable'
+                            : undefined
+                          : conn.postQuantum == null
+                            ? 'Unknown'
+                            : conn.postQuantum
+                              ? 'Yes'
+                              : 'No',
+                        conn === undefined,
+                      ],
+                      [
+                        'Cloudflare WARP',
+                        conn == null
+                          ? conn === null
+                            ? 'Unavailable'
+                            : undefined
+                          : conn.warp === 'off'
+                            ? 'Off'
+                            : conn.warp
+                              ? 'On'
+                              : 'Unknown',
+                        conn === undefined,
+                      ],
+                    ])}
+                    <details>
+                      <summary>What do these mean?</summary>
+                      <p>
+                        How your browser connects to Cloudflare, as Cloudflare
+                        reports it. <b>Data centre</b> is the airport code of
+                        the nearest location serving you. <b>HTTP/3</b> and{' '}
+                        <b>TLS 1.3</b> are the newest, fastest versions.{' '}
+                        <b>Post-quantum encryption</b> means the key exchange
+                        {conn?.kex ? ' (' + conn.kex + ')' : ''} resists future
+                        quantum computers. <b>WARP</b> is Cloudflare's VPN app.
+                      </p>
+                    </details>
                   </section>
                   <section className="card">
                     <h2>
@@ -789,12 +1073,24 @@ export default function App() {
               <CliExportPanel onCopied={() => showToast('Command copied')} />
             )}
             {activeTab === 'webrtc' && (
-              <WebRtcPanel
+              <>
+                <h2 className="sr-only">Privacy</h2>
+                <WebRtcPanel
+                  hidden={hidden}
+                  webrtc={webrtc}
+                  loading={webrtcScanning}
+                  onRecheck={() => scanWebRtc()}
+                  seen={seen}
+                />
+                <VpnPanel result={vpn} loading={vpnLoading} hidden={hidden} />
+              </>
+            )}
+            {activeTab === 'ipv6' && (
+              <Ipv6Panel
+                result={ipv6}
+                testing={ipv6Testing}
+                onRun={() => void runIpv6()}
                 hidden={hidden}
-                webrtc={webrtc}
-                loading={webrtcScanning}
-                onRecheck={() => scanWebRtc()}
-                seen={[info?.ipv4, info?.ipv6]}
               />
             )}
           </div>
@@ -810,10 +1106,12 @@ export default function App() {
         </span>
         <details>
           <summary>About your data</summary>Lookups contact ipify, ipwho.is,
-          Cloudflare, Google, Quad9 and AdGuard. Hiding details masks this
-          screen and downloads. Network requests still expose your IP to those
-          providers. History is optional and stored on this device. Map data
-          from Natural Earth.
+          Cloudflare, Google, Quad9, AdGuard and RIPE NCC (network prefix).
+          Hiding details masks this screen and downloads. Network requests still
+          expose your IP to those providers. The VPN check runs in your browser.
+          Shared result links hold only measurements, in the part of the link
+          browsers never send to a server. History is optional and stored on
+          this device. Map data from Natural Earth.
         </details>
         <span>
           Press <kbd>C</kbd> to copy your IP

@@ -5,8 +5,9 @@ Fixes and features from the December 2026 review of the `preview` branch, in thr
 | Phase | Scope | Status |
 |---|---|---|
 | 1 | Correctness and trust: bugs and measurement accuracy | ✅ Done |
-| 2 | UI/UX, accessibility and performance | ✅ Done, awaiting review on `preview` |
-| 3 | New features, rename and SEO | ⏳ Not started |
+| 2 | UI/UX, accessibility and performance | ✅ Done |
+| 3 | New features and SEO | ✅ Done, awaiting review on `preview` |
+| Later | Rename, packet loss | ⏸ On hold |
 
 ---
 
@@ -140,34 +141,52 @@ Goal: the app feels polished and consistent everywhere, and loads fast.
 
 ---
 
-## Phase 3: New features, rename and SEO ⏳
+## Phase 3: New features and SEO ✅ Done
 
-Goal: clearly better than whatismyip, ipleak and fast.com, under a name that fits.
-
-**Rename**
-
-- [ ] **Rename** to the chosen name (recommended: NetVitals Pro at `net.balavardhan.dev`) after a trademark search.
-- [ ] **Update branding:** the manifest, meta and OG tags, and the icons.
-- [ ] **Keep the old address working:** redirect `ip.balavardhan.dev`, and keep "What's my IP · Speed test" in the page titles.
+Goal: clearly better than whatismyip, ipleak and fast.com.
 
 **SEO**
 
-- [ ] **Separate URLs:** `/speed`, `/webrtc-leak`, `/dns`, `/ipv6` and `/what-is-my-ip`, each with its own title and description, plus a sitemap and robots.txt.
+- [x] **A separate page for each tool:** `/speed/`, `/webrtc-leak/`, `/dns/`, `/ipv6/` and `/commands/`.
+  - The build writes one HTML file per tool, each with its own title, description, canonical link and Open Graph tags.
+  - The nav uses real links, so search engines can follow them, and Back and Forward move between tools.
+  - `/history/` exists but is kept out of search (`noindex`) and the sitemap.
+  - `/what-is-my-ip` was dropped: the home page already targets that search, and a copy would split ranking between two identical pages.
+- [x] **Sitemap, robots.txt and structured data** (schema.org `WebApplication`).
+- [x] **One place for the brand:** the name, address and titles live in `src/lib/routes.ts`, ready for the rename.
 
 **Features**
 
-- [ ] **Shareable result links** that keep the data in the `#fragment`.
-- [ ] **VPN, proxy, Tor and hosting detection** with a consistency score. It compares timezone, language and WebRTC with the IP data, and can optionally use ipapi.is.
-- [ ] **Fix advice:** "What this means and how to fix it" for each failing metric.
-- [ ] **IPv6 readiness score** out of 10, like test-ipv6.com.
-- [ ] **Connection facts** from Cloudflare's `/cdn-cgi/trace`: HTTP and TLS version, WARP, data centre and post-quantum key exchange.
-- [ ] **Responsiveness (RPM)** next to bufferbloat.
-- [ ] **ASN, prefix and reverse DNS**, from RIPEstat and a DNS-over-HTTPS PTR lookup.
-- [ ] **Three-score summary:** Speed, Responsiveness and Privacy.
-- [ ] **Packet loss (optional):** needs a small Cloudflare Worker that issues TURN credentials.
+- [x] **Shareable result links.** "Copy link" on the results puts the measurements in the `#fragment`, which never reaches a server. Opening a link shows the full result with scoring and fix advice, plus "Test your connection".
+- [x] **VPN, proxy, Tor and hosting check** on the Privacy tab, with a consistency score.
+  - Compares the device time zone, browser language, provider, WebRTC, WARP and reverse DNS with the IP data.
+  - Local checks only: no extra lookup service, as decided.
+  - The Network card shows the verdict.
+- [x] **Fix advice:** a "How to improve" section on the results for bufferbloat, idle latency, jitter, slow download and slow upload.
+- [x] **IPv6 readiness score** out of 10 on a new IPv6 tab. It tests an IPv6-only site, dual-stack preference, native vs tunnelled IPv6, and IPv6 latency.
+- [x] **Connection card:** Cloudflare data centre, HTTP and TLS version, post-quantum key exchange and WARP, from `/cdn-cgi/trace`.
+- [x] **Responsiveness (RPM)** in the results, the latency card, the PDF and the text summary.
+- [x] **Network prefix and reverse DNS** on the Network card, from RIPEstat and a DNS-over-HTTPS PTR lookup.
+- [x] **Three-score summary** on Overview: Speed, Responsiveness and Privacy. Privacy also flags IPv6 addresses that embed the device's MAC address.
 
-**Docs**
+**Docs and tests**
 
-- [ ] **README:** an up-to-date feature list, methodology and Node version.
+- [x] **README:** features, methodology for every new check, deploy notes and the Node version.
+- [x] **Tests:** 17 new unit tests, 54 in total.
 
-**Before building:** check that each third-party API allows cross-origin requests from the browser.
+**Needs checking on a real network.** These services must allow browser (CORS) requests; each one fails quietly and shows "Unavailable" if not:
+
+- Cloudflare `/cdn-cgi/trace`, for the Connection card and the WARP check
+- RIPEstat, for the network prefix
+- Google DNS `PTR`, for reverse DNS
+- Quad9 and AdGuard, from Phase 2
+
+---
+
+## Later
+
+- [ ] **Rename (on hold until all changes are done).** Recommended: NetVitals Pro at `net.balavardhan.dev`, after a trademark search.
+  - Change `BRAND` and `ORIGIN` in `src/lib/routes.ts`, the header logo text and the icons.
+  - Redirect `ip.balavardhan.dev`, and keep "What's my IP" in the home page title.
+- [ ] **Packet loss (optional).** Needs a small Cloudflare Worker that issues TURN credentials, the first piece of server code.
+- [ ] **Optional VPN lookup service** such as ipapi.is, for more accurate VPN and Tor detection. It would send visitors' IPs to one more third party.

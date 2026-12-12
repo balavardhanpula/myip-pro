@@ -2,6 +2,13 @@ import { safeReport, stats, type Metrics } from './metrics.ts'
 import { insights } from './insights.ts'
 import { grade, modeLabel } from './labels.ts'
 import type { NetworkInfo } from './fetchNetworkInfo.ts'
+import { BRAND } from './routes.ts'
+import { rpm, rpmLevel } from './scores.ts'
+
+function rpmText(metrics: Metrics) {
+  const r = rpm([metrics.downLatency, metrics.upLatency])
+  return r == null ? 'Unavailable' : r + ' RPM (' + rpmLevel(r) + ')'
+}
 
 const fmt = (v: number | null | undefined, unit: string) =>
   v == null ? 'Unavailable' : v + ' ' + unit
@@ -9,7 +16,7 @@ const fmt = (v: number | null | undefined, unit: string) =>
 /** Plain-text summary. Always measurements only, never addresses. */
 export function summaryText(metrics: Metrics) {
   const { latency, jitter } = stats(metrics.samples)
-  const lines = ['MyIP Pro | Connection results']
+  const lines = [BRAND + ' | Connection results']
   if (metrics.mode) lines.push('Test: ' + modeLabel(metrics.mode))
   if (metrics.down != null) lines.push('Download: ' + fmt(metrics.down, 'Mbps'))
   if (metrics.up != null) lines.push('Upload: ' + fmt(metrics.up, 'Mbps'))
@@ -20,6 +27,7 @@ export function summaryText(metrics: Metrics) {
         fmt(metrics.downLatency, 'ms') +
         ' · ↑ ' +
         fmt(metrics.upLatency, 'ms'),
+      'Responsiveness: ' + rpmText(metrics),
     )
     const result = insights(metrics)
     if (result)
@@ -79,7 +87,7 @@ export async function downloadPdf(
 
   // Header band
   doc.setFillColor(12, 30, 43).rect(0, 0, 210, 40, 'F')
-  doc.setTextColor(94, 225, 250).setFontSize(20).text('MyIP Pro', 16, 18)
+  doc.setTextColor(94, 225, 250).setFontSize(20).text(BRAND, 16, 18)
   doc
     .setTextColor(255)
     .setFontSize(11)
@@ -153,6 +161,7 @@ export async function downloadPdf(
               peak +
               ' ms under load)',
       )
+      row('Responsiveness', rpmText(metrics))
       for (const a of result.activities) row(a.name, a.grade)
     }
   }
