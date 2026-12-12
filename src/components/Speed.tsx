@@ -1,3 +1,4 @@
+import { sustained } from '../lib/sustained'
 import { useState, useEffect, useRef } from 'react'
 import {
   Activity,
@@ -71,6 +72,9 @@ export function Speed({
   const [phase, stage] = useState<
     'ready' | 'ping' | 'down' | 'up' | 'complete' | 'stopped' | 'failed'
   >(data.completed ? 'complete' : 'ready')
+  const [advanced, choose] = useState(data.mode !== 'Quick')
+  const [bytes, usage] = useState(0)
+  const [loaded, probe] = useState<number | null>(null)
   const [live, show] = useState<number | null>(null)
   const [progress, advance] = useState(0)
   const controller = useRef<AbortController | null>(null)
@@ -96,15 +100,19 @@ export function Speed({
       await new Promise((resolve) => setTimeout(resolve, ms))
       c.signal.throwIfAborted()
     }
-    let m: Metrics = { samples: [] }
+    let m: Metrics = {
+      samples: [],
+      mode: !full ? 'Latency' : advanced ? 'Advanced' : 'Quick',
+    }
     stage('ping')
     show(null)
     advance(0)
     set(m)
     try {
+      if (full && advanced) await measure('ping', c.signal)
       for (let i = 1; i <= 12; i++) {
         const ms = await measure('ping', c.signal)
-        m = { samples: [...m.samples, ms] }
+        m = { ...m, samples: [...m.samples, ms] }
         set(m)
         show(ms)
         advance(i / 12)
@@ -115,10 +123,32 @@ export function Speed({
           stage(kind)
           show(null)
           advance(0)
-          const rate = await measure(kind, c.signal, (speed, fraction) => {
-            show(speed)
-            advance(fraction)
-          })
+          usage(0)
+          probe(null)
+          let rate: number
+          if (advanced) {
+            const result = await sustained(
+              kind,
+              c.signal,
+              (speed, fraction, received, ms) => {
+                show(speed)
+                advance(fraction)
+                usage(received)
+                probe(ms)
+              },
+            )
+            rate = result.speed
+            m = {
+              ...m,
+              [kind + 'Latency']: result.loaded,
+              capped: m.capped || result.capped,
+            }
+          } else {
+            rate = await measure(kind, c.signal, (speed, fraction) => {
+              show(speed)
+              advance(fraction)
+            })
+          }
           c.signal.throwIfAborted()
           m = { ...m, [kind]: rate }
           set(m)
@@ -151,7 +181,7 @@ export function Speed({
       unit: 'Mbps',
     },
     {
-      name: 'Latency',
+      name: 'Idle latency',
       icon: Activity,
       value: latency,
       color: 'var(--success)',
@@ -168,6 +198,23 @@ export function Speed({
   return (
     <section className="instrument" data-phase={phase}>
       <div className="dialArea">
+        <div className="testMode" role="group" aria-label="Speed test mode">
+          {['Advanced', 'Quick'].map((name, i) => (
+            <button
+              key={name}
+              disabled={running}
+              aria-pressed={advanced === (i === 0)}
+              onClick={() => choose(i === 0)}
+            >
+              {name}
+            </button>
+          ))}
+        </div>
+        <p className="allowance">
+          {advanced
+            ? 'Up to 400 MB of test data · About 30 seconds'
+            : 'About 6 MB of test data · A few seconds'}
+        </p>
         <div className="phaseLabel" role="status">
           {complete ? (
             <Check />
@@ -233,13 +280,25 @@ export function Speed({
             ? 'Cloudflare did not complete the test. Check your connection and retry.'
             : phase === 'ping'
               ? data.samples.length + ' of 12 timing samples'
-              : phase === 'down'
-                ? Math.round(progress * 100) + '% of 5 MB received'
-                : phase === 'up'
-                  ? progress
-                    ? 'Upload measured'
-                    : 'Sending 1 MB to Cloudflare…'
-                  : 'Cloudflare · About 6 MB per full test'}
+              : running && advanced
+                ? (bytes / 1e6).toFixed(2) +
+                  ' MB ' +
+                  (phase === 'down' ? 'received' : 'confirmed') +
+                  ' · ' +
+                  (loaded == null
+                    ? 'Checking latency…'
+                    : loaded + ' ms under load')
+                : phase === 'down'
+                  ? Math.round(progress * 100) + '% of 5 MB received'
+                  : phase === 'up'
+                    ? progress
+                      ? 'Upload measured'
+                      : 'Sending 1 MB to Cloudflare…'
+                    : complete
+                      ? data.mode +
+                        ' · ' +
+                        (data.capped ? 'Data limit reached' : 'Cloudflare')
+                      : 'Test server · Cloudflare'}
         </p>
       </div>
       <div className="performance">
@@ -255,15 +314,30 @@ export function Speed({
             </div>
           ))}
         </div>
+        {data.mode === 'Advanced' && (
+          <div className="loaded">
+            <span>Latency under load</span>
+            <span>
+              <ArrowDown />
+              {(phase === 'down' ? loaded : data.downLatency) ?? '—'} ms
+            </span>
+            <span>
+              <ArrowUp />
+              {(phase === 'up' ? loaded : data.upLatency) ?? '—'} ms
+            </span>
+          </div>
+        )}
         <div className="trace">
           <div>
-            Response time <small>{data.samples.length} / 12 samples</small>
+            Idle response time <small>{data.samples.length} / 12 samples</small>
           </div>
           <Plot values={data.samples} />
         </div>
         <p>
           {complete
-            ? 'Times include browser and network overhead.'
+            ? data.mode === 'Advanced'
+              ? 'Loaded latency shows how long a request takes during each transfer. A dash means no probe completed.'
+              : 'Times include browser and network overhead.'
             : 'The graph tracks each round trip. Jitter shows how much those times vary.'}
         </p>
         {complete && (

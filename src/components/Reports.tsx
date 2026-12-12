@@ -116,8 +116,9 @@ export function History({
                       {row.provider}
                     </p>
                     <p>
-                      Latency {row.latencyMs ?? '—'} ms · Jitter{' '}
-                      {row.jitterMs ?? '—'} ms
+                      {row.testMode ?? 'Lookup'} · Latency{' '}
+                      {row.latencyMs ?? '—'} ms · Jitter {row.jitterMs ?? '—'}{' '}
+                      ms
                     </p>
                     <p>
                       ↓ {row.downloadMbps ?? '—'} Mbps · ↑{' '}
@@ -148,9 +149,19 @@ export function Reports({
   const report = hidden ? summary : { ...info, ...summary }
   const lines = Object.entries(summary).map(
     ([k, v], i) =>
-      ['Latency', 'Jitter', 'Download', 'Upload'][i] +
+      [
+        'Idle latency',
+        'Jitter',
+        'Download',
+        'Upload',
+        'Test mode',
+        'Download latency',
+        'Upload latency',
+      ][i] +
       ': ' +
-      (v == null ? 'Unavailable' : v + (k.endsWith('Ms') ? ' ms' : ' Mbps')),
+      (v == null
+        ? 'Unavailable'
+        : v + (k === 'testMode' ? '' : k.endsWith('Ms') ? ' ms' : ' Mbps')),
   )
   async function share() {
     const text = ['MyIP Pro | Connection results', ...lines].join('\n')

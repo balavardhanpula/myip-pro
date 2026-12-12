@@ -3,6 +3,10 @@ export type Metrics = {
   down?: number
   up?: number
   completed?: boolean
+  mode?: 'Advanced' | 'Quick' | 'Latency'
+  downLatency?: number | null
+  upLatency?: number | null
+  capped?: boolean
 }
 export function stats(values: number[]) {
   if (!values.length) return { latency: null, jitter: null }
@@ -23,6 +27,13 @@ export function safeReport(metrics: Metrics) {
     jitterMs: jitter,
     downloadMbps: metrics.down ?? null,
     uploadMbps: metrics.up ?? null,
+    ...(metrics.mode ? { testMode: metrics.mode } : {}),
+    ...(metrics.mode === 'Advanced'
+      ? {
+          downloadLatencyMs: metrics.downLatency ?? null,
+          uploadLatencyMs: metrics.upLatency ?? null,
+        }
+      : {}),
   }
 }
 export function throughput(bytes: number, ms: number) {
