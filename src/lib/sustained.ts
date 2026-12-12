@@ -1,4 +1,4 @@
-import { measure, stats, throughput } from './metrics.ts'
+import { measureLatency, stats, throughput } from './metrics.ts'
 
 type Direction = 'down' | 'up'
 export const limits = {
@@ -98,7 +98,7 @@ export async function sustained(
   }
   async function probe() {
     try {
-      const ms = await measure('ping', signal)
+      const ms = await measureLatency(signal)
       if (!signal.aborted) timings.push(ms)
     } catch {
       /* A failed latency probe should not invalidate a transfer. */

@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { stats, safeReport, throughput, measure } from './metrics.ts'
+import { stats, safeReport, throughput, measureLatency } from './metrics.ts'
 import { fetchNetworkInfo } from './fetchNetworkInfo.ts'
 test('timings only report jitter with multiple samples', () => {
   assert.deepEqual(stats([]), { latency: null, jitter: null })
@@ -22,10 +22,10 @@ test('report is limited to four performance fields', () => {
 })
 test('throughput uses decimal megabits per second', () =>
   assert.equal(throughput(5000000, 500), 80))
-test('rejects incomplete downloads', async (t) => {
+test('rejects a nonempty latency response', async (t) => {
   t.mock.method(globalThis, 'fetch', async () => new Response('short'))
   await assert.rejects(
-    measure('down', new AbortController().signal),
+    measureLatency(new AbortController().signal),
     /Invalid payload/,
   )
 })
@@ -43,28 +43,21 @@ test('offline lookups report failure', async (t) => {
   })
   await assert.rejects(fetchNetworkInfo({}), /lookup services/)
 })
-test('streaming progress follows actual received bytes', async (t) => {
-  const fractions = []
-  const stream = new ReadableStream({
-    start(controller) {
-      controller.enqueue(new Uint8Array(1000000))
-      controller.enqueue(new Uint8Array(4000000))
-      controller.close()
-    },
-  })
-  t.mock.method(globalThis, 'fetch', async () => new Response(stream))
-  const rate = await measure(
-    'down',
-    new AbortController().signal,
-    (_, fraction) => fractions.push(fraction),
-  )
-  assert.deepEqual(fractions, [0.2, 1])
-  assert.ok(rate > 0)
+test('latency checks request zero bytes and never upload', async (t) => {
+  const mock = t.mock.method(globalThis, 'fetch', async () => new Response(''))
+  await measureLatency(new AbortController().signal)
+  const [url, options] = mock.mock.calls[0].arguments
+  assert.equal(new URL(url).searchParams.get('bytes'), '0')
+  assert.equal(options.body, undefined)
 })
-test('rejects a partial stream even if the server reports success', async (t) => {
-  t.mock.method(globalThis, 'fetch', async () => new Response('short'))
+test('latency probes reject failed HTTP requests', async (t) => {
+  t.mock.method(
+    globalThis,
+    'fetch',
+    async () => new Response(null, { status: 503 }),
+  )
   await assert.rejects(
-    measure('down', new AbortController().signal, () => {}),
-    /Invalid payload/,
+    measureLatency(new AbortController().signal),
+    /Measurement failed/,
   )
 })

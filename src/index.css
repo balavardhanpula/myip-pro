@@ -988,26 +988,6 @@ footer details {
     padding: 6px 9px;
   }
 }
-.testMode {
-  display: flex;
-  padding: 4px;
-  gap: 3px;
-  border: 1px solid var(--border);
-  border-radius: 14px;
-  background: var(--bg-elevated);
-}
-.testMode button {
-  padding: 7px 18px;
-  border-radius: 10px;
-  font-size: 13px;
-  font-weight: 570;
-  color: var(--muted);
-}
-.testMode button[aria-pressed='true'] {
-  color: var(--accent);
-  background: color-mix(in srgb, var(--accent) 13%, transparent);
-  opacity: 1;
-}
 .instrument .allowance {
   margin: 9px 0 15px;
   font-size: 12px;
@@ -1039,10 +1019,7 @@ footer details {
   .instrument .allowance {
     margin: 6px 0 10px;
   }
-  .dialArea:has(.testMode) {
+  .dialArea:has(.allowance) {
     padding-block: 12px;
-  }
-  .testMode button {
-    padding: 6px 16px;
   }
 }

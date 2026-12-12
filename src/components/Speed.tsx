@@ -11,7 +11,7 @@ import {
   RotateCw,
   Check,
 } from 'lucide-react'
-import { measure, stats, type Metrics } from '../lib/metrics'
+import { measureLatency, stats, type Metrics } from '../lib/metrics'
 export function Plot({ values }: { values: number[] }) {
   const low = Math.min(...values, 0),
     high = Math.max(...values, 10) * 1.15
@@ -76,7 +76,6 @@ export function Speed({
   const [phase, stage] = useState<
     'ready' | 'ping' | 'down' | 'up' | 'complete' | 'stopped' | 'failed'
   >(data.completed ? 'complete' : 'ready')
-  const [advanced, choose] = useState(data.mode !== 'Quick')
   const [bytes, usage] = useState(0)
   const [loaded, probe] = useState<number | null>(null)
   const [live, show] = useState<number | null>(null)
@@ -97,7 +96,7 @@ export function Speed({
     failed: 'Test interrupted',
   }[phase]
   useEffect(() => () => controller.current?.abort(), [])
-  async function run(full: boolean, useAdvanced = advanced) {
+  async function run(full: boolean) {
     reviewSet(true)
     const c = new AbortController()
     controller.current = c
@@ -108,16 +107,16 @@ export function Speed({
     let m: Metrics = {
       samples: [],
       runId: crypto.randomUUID(),
-      mode: !full ? 'Latency' : useAdvanced ? 'Advanced' : 'Quick',
+      mode: full ? 'Advanced' : 'Latency',
     }
     stage('ping')
     show(null)
     advance(0)
     set(m)
     try {
-      if (full && useAdvanced) await measure('ping', c.signal)
+      if (full) await measureLatency(c.signal)
       for (let i = 1; i <= 12; i++) {
-        const ms = await measure('ping', c.signal)
+        const ms = await measureLatency(c.signal)
         m = { ...m, samples: [...m.samples, ms] }
         set(m)
         show(ms)
@@ -131,32 +130,24 @@ export function Speed({
           advance(0)
           usage(0)
           probe(null)
-          let rate: number
-          if (useAdvanced) {
-            const trace: number[] = []
-            const result = await sustained(
-              kind,
-              c.signal,
-              (speed, fraction, received, ms) => {
-                if (speed != null) trace.push(speed)
-                show(speed)
-                advance(fraction)
-                usage(received)
-                probe(ms)
-              },
-            )
-            rate = result.speed
-            m = {
-              ...m,
-              traces: { ...m.traces, [kind]: trace },
-              [kind + 'Latency']: result.loaded,
-              capped: m.capped || result.capped,
-            }
-          } else {
-            rate = await measure(kind, c.signal, (speed, fraction) => {
+          const trace: number[] = []
+          const result = await sustained(
+            kind,
+            c.signal,
+            (speed, fraction, received, ms) => {
+              if (speed != null) trace.push(speed)
               show(speed)
               advance(fraction)
-            })
+              usage(received)
+              probe(ms)
+            },
+          )
+          const rate = result.speed
+          m = {
+            ...m,
+            traces: { ...m.traces, [kind]: trace },
+            [kind + 'Latency']: result.loaded,
+            capped: m.capped || result.capped,
           }
           c.signal.throwIfAborted()
           m = { ...m, [kind]: rate }
@@ -180,10 +171,7 @@ export function Speed({
         data={data}
         previous={previous}
         back={() => reviewSet(false)}
-        repeat={() => {
-          choose(data.mode === 'Advanced')
-          void run(true, data.mode === 'Advanced')
-        }}
+        repeat={() => run(true)}
       />
     )
   const cards = [
@@ -219,22 +207,8 @@ export function Speed({
   return (
     <section className="instrument" data-phase={phase}>
       <div className="dialArea">
-        <div className="testMode" role="group" aria-label="Speed test mode">
-          {['Advanced', 'Quick'].map((name, i) => (
-            <button
-              key={name}
-              disabled={running}
-              aria-pressed={advanced === (i === 0)}
-              onClick={() => choose(i === 0)}
-            >
-              {name}
-            </button>
-          ))}
-        </div>
         <p className="allowance">
-          {advanced
-            ? 'Up to 400 MB of test data · About 30 seconds'
-            : 'About 6 MB of test data · A few seconds'}
+          Speed test · Up to 400 MB · About 30 seconds
         </p>
         <div className="phaseLabel" role="status">
           {complete ? (
@@ -280,7 +254,10 @@ export function Speed({
                 Stop
               </button>
             ) : complete ? (
-              <button className="btn" onClick={() => run(true)}>
+              <button
+                className="btn"
+                onClick={() => run(data.mode !== 'Latency')}
+              >
                 <RotateCw />
                 Test again
               </button>
@@ -301,7 +278,7 @@ export function Speed({
             ? 'Cloudflare did not complete the test. Check your connection and retry.'
             : phase === 'ping'
               ? data.samples.length + ' of 12 timing samples'
-              : running && advanced
+              : running
                 ? (bytes / 1e6).toFixed(2) +
                   ' MB ' +
                   (phase === 'down' ? 'received' : 'confirmed') +
@@ -309,17 +286,11 @@ export function Speed({
                   (loaded == null
                     ? 'Checking latency…'
                     : loaded + ' ms under load')
-                : phase === 'down'
-                  ? Math.round(progress * 100) + '% of 5 MB received'
-                  : phase === 'up'
-                    ? progress
-                      ? 'Upload measured'
-                      : 'Sending 1 MB to Cloudflare…'
-                    : complete
-                      ? data.mode +
-                        ' · ' +
-                        (data.capped ? 'Data limit reached' : 'Cloudflare')
-                      : 'Test server · Cloudflare'}
+                : complete
+                  ? data.mode +
+                    ' · ' +
+                    (data.capped ? 'Data limit reached' : 'Cloudflare')
+                  : 'Test server · Cloudflare'}
         </p>
       </div>
       <div className="performance">
@@ -367,8 +338,13 @@ export function Speed({
             : 'The graph tracks each round trip. Jitter shows how much those times vary.'}
         </p>
         {complete && (
-          <button className="miniLink" onClick={() => run(false)}>
-            Test latency only
+          <button
+            className="miniLink"
+            onClick={() => run(data.mode === 'Latency')}
+          >
+            {data.mode === 'Latency'
+              ? 'Run full speed test'
+              : 'Test latency only'}
           </button>
         )}
       </div>

@@ -189,7 +189,7 @@ export function Results({
           : 'High'
   const talk =
     peak == null
-      ? 'Run Advanced to measure the extra delay while transferring data.'
+      ? 'No loaded latency samples were available. Repeat the speed test to try again.'
       : peak > 80
         ? 'Calls and games may lag during large transfers. Pause background uploads or downloads if you notice delays.'
         : peak > 20
@@ -230,9 +230,8 @@ export function Results({
       </div>
       <div className="resultNote" role="status">
         {message && message + '. '}
-        {'Repeating the test uses ' +
-          (data.mode === 'Advanced' ? 'up to 400 MB' : 'about 6 MB') +
-          '. Shared cards exclude addresses and device details.'}
+        Repeating the test uses up to 400 MB. Shared cards exclude addresses and
+        device details.
       </div>
       <div className="resultGrid">
         <section className="quality">
@@ -295,7 +294,7 @@ export function Results({
               <p>
                 {values.length > 1
                   ? 'Rolling rate over time'
-                  : 'Single transfer'}
+                  : 'Too few samples for a graph'}
                 {prior != null
                   ? ' · ' + delta(value, prior) + ' vs previous (Mbps)'
                   : ''}
