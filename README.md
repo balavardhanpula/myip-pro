@@ -47,8 +47,14 @@ Static Vite build — works on **Cloudflare Pages** or **Vercel**.
 3. Output directory: `dist`
 4. Point `ip.balavardhan.dev` (or `myip.balavardhan.dev`) at the project
 
-## Privacy
+## Dashboard and privacy
 
-All lookups run in the browser against public APIs. This app has no first-party backend,
-accounts, analytics, or storage. Requests go directly to ipify, ipwho.is, Cloudflare, and
-Google, which may process connection data under their own privacy policies.
+The interactive globe uses bundled Natural Earth geography from world-atlas. Drag or use arrow keys to rotate. Double-click or press Home to reset. The marker shows the approximate public IP location, which can differ from the device location.
+
+IP and location lookups contact ipify and ipwho.is. Timing and transfer tests use Cloudflare. WebRTC uses Google STUN and DNS benchmarks contact Cloudflare and Google. Providers can see the requesting IP. The dashboard does not require an account.
+
+The user-initiated speed test measures 12 HTTP round trips, then a 5 MB download and a 1 MB upload. Latency is the mean round trip. Jitter is the mean absolute difference between consecutive timings. Values include browser and connection overhead and are estimates. The latency-only option skips bulk transfers.
+
+History is off by default. Enabling it keeps up to 20 entries on this device, including addresses, provider, timestamps and performance. Turning history off deletes the entries. Hide details masks identifying data in the interface and limits JSON and PDF downloads to performance metrics. Shared text always uses this restricted format. Full reports may include personal information.
+
+The installable app caches static assets only. Fresh network measurements require connectivity. Run npm run check and npm run build with Node 24 before deployment.

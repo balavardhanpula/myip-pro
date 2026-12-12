@@ -52,7 +52,10 @@ async function fetchJson<T>(url: string, signal: AbortSignal): Promise<T> {
   return response.json() as Promise<T>
 }
 
-async function fetchWithTimeout<T>(url: string, timeoutMs = TIMEOUT_MS): Promise<T> {
+async function fetchWithTimeout<T>(
+  url: string,
+  timeoutMs = TIMEOUT_MS,
+): Promise<T> {
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), timeoutMs)
 
@@ -60,7 +63,9 @@ async function fetchWithTimeout<T>(url: string, timeoutMs = TIMEOUT_MS): Promise
     return await fetchJson<T>(url, controller.signal)
   } catch (error) {
     if (error instanceof DOMException && error.name === 'AbortError') {
-      throw new NetworkFetchError('Request timed out. Check your connection and try again.')
+      throw new NetworkFetchError(
+        'Request timed out. Check your connection and try again.',
+      )
     }
     throw error
   } finally {
@@ -79,7 +84,10 @@ function isIPv4(ip: string): boolean {
 async function fetchIpv4(): Promise<string> {
   // Provider 1: ipify
   try {
-    const data = await fetchWithTimeout<{ ip: string }>('https://api.ipify.org?format=json', 3500)
+    const data = await fetchWithTimeout<{ ip: string }>(
+      'https://api.ipify.org?format=json',
+      3500,
+    )
     if (data.ip && isIPv4(data.ip)) return data.ip
   } catch {
     /* try next */
@@ -87,16 +95,20 @@ async function fetchIpv4(): Promise<string> {
 
   // Provider 2: ipwho.is direct
   try {
-    const data = await fetchWithTimeout<{ ip: string }>('https://ipwho.is/', 4000)
+    const data = await fetchWithTimeout<{ ip: string }>(
+      'https://ipwho.is/',
+      4000,
+    )
     if (data.ip && isIPv4(data.ip)) return data.ip
   } catch {
     /* try next */
   }
 
   // Provider 3: api64 ipify
-  const fallback = await fetchWithTimeout<{ ip: string }>('https://api64.ipify.org?format=json')
+  const fallback = await fetchWithTimeout<{ ip: string }>(
+    'https://api64.ipify.org?format=json',
+  )
   if (fallback.ip && isIPv4(fallback.ip)) return fallback.ip
-  if (fallback.ip) return fallback.ip
 
   throw new NetworkFetchError('Could not detect your public IPv4 address.')
 }
@@ -136,16 +148,24 @@ type IpWhoResponse = {
 
 async function fetchGeo(ip: string): Promise<Partial<NetworkInfo>> {
   try {
-    const data = await fetchWithTimeout<IpWhoResponse>(`https://ipwho.is/${encodeURIComponent(ip)}`)
+    const data = await fetchWithTimeout<IpWhoResponse>(
+      `https://ipwho.is/${encodeURIComponent(ip)}`,
+    )
     if (data.success === false) {
       return {}
     }
 
     const asnVal = data.connection?.asn ?? data.asn ?? null
-    const formattedAsn = asnVal ? (String(asnVal).startsWith('AS') ? String(asnVal) : `AS${asnVal}`) : null
+    const formattedAsn = asnVal
+      ? String(asnVal).startsWith('AS')
+        ? String(asnVal)
+        : `AS${asnVal}`
+      : null
     const hasSecurityData = data.security != null
     const isProxyOrHosting = hasSecurityData
-      ? Boolean(data.security?.proxy || data.security?.hosting || data.security?.tor)
+      ? Boolean(
+          data.security?.proxy || data.security?.hosting || data.security?.tor,
+        )
       : null
 
     return {
@@ -173,11 +193,16 @@ async function measureLatency(): Promise<number | null> {
     const controller = new AbortController()
     const timer = setTimeout(() => controller.abort(), TIMEOUT_MS)
     try {
-      await fetch('https://www.cloudflare.com/cdn-cgi/trace', {
-        method: 'GET',
-        cache: 'no-store',
-        signal: controller.signal,
-      })
+      const response = await fetch(
+        'https://speed.cloudflare.com/__down?bytes=0',
+        {
+          method: 'GET',
+          cache: 'no-store',
+          signal: controller.signal,
+        },
+      )
+      if (!response.ok) return null
+      await response.arrayBuffer()
       return Math.round(performance.now() - start)
     } finally {
       clearTimeout(timer)
@@ -187,15 +212,22 @@ async function measureLatency(): Promise<number | null> {
   }
 }
 
-export async function fetchNetworkInfo(device: DeviceInfo): Promise<NetworkInfo> {
+export async function fetchNetworkInfo(
+  device: DeviceInfo,
+): Promise<NetworkInfo> {
   try {
     const [ipv4, ipv6, latencyMs] = await Promise.all([
-      fetchIpv4(),
+      fetchIpv4().catch(() => null),
       fetchIpv6(),
       measureLatency(),
     ])
 
-    const geo = await fetchGeo(ipv4)
+    const address = ipv4 ?? ipv6
+    if (!address)
+      throw new NetworkFetchError(
+        'Could not reach the IP lookup services. Check your connection and retry.',
+      )
+    const geo = await fetchGeo(address)
 
     return {
       ipv4,

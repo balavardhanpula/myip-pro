@@ -1,17 +1,43 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Network, MapPin, Shield } from 'lucide-react'
-import { Header, type TabId } from './components/Header'
-import { IpHero } from './components/IpHero'
-import { InfoCard, MetaList, MetaRow } from './components/InfoCard'
-import { DevicePanel } from './components/DevicePanel'
-import { JsonExport } from './components/JsonExport'
+import {
+  Network,
+  MapPin,
+  Shield,
+  LayoutGrid,
+  Gauge,
+  History as Clock,
+  Terminal,
+  Sun,
+  Moon,
+  Eye,
+  EyeOff,
+  Copy,
+  RefreshCw,
+  ArrowUpRight,
+  Monitor,
+  Activity,
+  Globe2,
+  ChevronRight,
+} from 'lucide-react'
+import { Speed, Plot } from './components/Speed'
+import { Reports, History, useHistory } from './components/Reports'
+import { stats, type Metrics } from './lib/metrics'
+const tabs = [
+  ['overview', 'Overview', LayoutGrid],
+  ['speed', 'Speed test', Gauge],
+  ['webrtc', 'Privacy', Shield],
+  ['dns', 'DNS', Globe2],
+  ['cli', 'Commands', Terminal],
+  ['history', 'History', Clock],
+] as const
+type TabId = (typeof tabs)[number][0]
 import { WebRtcPanel } from './components/WebRtcPanel'
 import { DnsBenchmarkPanel } from './components/DnsBenchmarkPanel'
 import { CliExportPanel } from './components/CliExportPanel'
 import { Toast } from './components/Toast'
 import { CommandMenu } from './components/CommandMenu'
 import { Globe as GlobeComponent } from './components/Globe'
-import { motion, AnimatePresence } from 'framer-motion'
+
 import {
   fetchNetworkInfo,
   NetworkFetchError,
@@ -19,7 +45,7 @@ import {
 } from './lib/fetchNetworkInfo'
 import { getDeviceInfo } from './lib/parseUserAgent'
 import { checkWebRtcLeaks, type WebRtcResult } from './lib/webrtcLeak'
-import { getWebRtcStatus, shouldHandleCopyShortcut } from './lib/diagnosticStatus'
+import { shouldHandleCopyShortcut } from './lib/diagnosticStatus'
 
 type Theme = 'dark' | 'light'
 
@@ -33,24 +59,6 @@ function getInitialTheme(): Theme {
   return 'dark'
 }
 
-function display(value: string | number | null | undefined, fallback = 'Unavailable') {
-  if (value === null || value === undefined || value === '') return fallback
-  return String(value)
-}
-
-function SkeletonRows({ count = 3 }: { count?: number }) {
-  return (
-    <div className="space-y-3">
-      {Array.from({ length: count }).map((_, i) => (
-        <div key={i} className="flex justify-between gap-4">
-          <div className="h-3.5 w-20 animate-pulse rounded bg-soft" />
-          <div className="h-3.5 w-36 max-w-[55%] animate-pulse rounded bg-soft" />
-        </div>
-      ))}
-    </div>
-  )
-}
-
 export default function App() {
   const [theme, setTheme] = useState<Theme>(getInitialTheme)
   const [activeTab, setActiveTab] = useState<TabId>('overview')
@@ -61,7 +69,16 @@ export default function App() {
   const [error, setError] = useState<string | null>(null)
   const [toastVisible, setToastVisible] = useState(false)
   const [toastMessage, setToastMessage] = useState('Copied to clipboard')
-  const [coordCopied, setCoordCopied] = useState(false)
+  const [hidden, hide] = useState(() => {
+    try {
+      return localStorage.getItem('myip-hidden') === '1'
+    } catch {
+      return false
+    }
+  })
+  const [metrics, setMetrics] = useState<Metrics>({ samples: [] })
+  const guard = useRef(false)
+
   const initialWebRtcScanStarted = useRef(false)
   const device = getDeviceInfo()
 
@@ -69,7 +86,7 @@ export default function App() {
     document.documentElement.setAttribute('data-theme', theme)
     document
       .querySelector('meta[name="theme-color"]')
-      ?.setAttribute('content', theme === 'dark' ? '#070d18' : '#f8fafc')
+      ?.setAttribute('content', theme === 'dark' ? '#0b0e12' : '#f8fafc')
     try {
       localStorage.setItem('myip-pro-theme', theme)
     } catch {
@@ -78,11 +95,22 @@ export default function App() {
   }, [theme])
 
   const load = useCallback(async () => {
+    if (guard.current) return
+    guard.current = true
     setLoading(true)
+    setInfo(null)
+    setMetrics({ samples: [] })
     setError(null)
     try {
       const result = await fetchNetworkInfo(getDeviceInfo())
       setInfo(result)
+      setMetrics((old) =>
+        old.samples.length
+          ? old
+          : {
+              samples: result.latencyMs == null ? [] : [result.latencyMs],
+            },
+      )
     } catch (err) {
       const message =
         err instanceof NetworkFetchError
@@ -90,6 +118,7 @@ export default function App() {
           : 'Something went wrong while fetching network info.'
       setError(message)
     } finally {
+      guard.current = false
       setLoading(false)
     }
   }, [])
@@ -99,7 +128,7 @@ export default function App() {
   }, [load])
 
   const handleCopyIp = useCallback(async () => {
-    const ip = info?.ipv4
+    const ip = hidden ? null : (info?.ipv4 ?? info?.ipv6)
     if (!ip) return false
     try {
       await navigator.clipboard.writeText(ip)
@@ -107,7 +136,7 @@ export default function App() {
     } catch {
       return false
     }
-  }, [info?.ipv4])
+  }, [info, hidden])
 
   const showToast = useCallback((msg = 'Copied to clipboard') => {
     setToastMessage(msg)
@@ -115,16 +144,19 @@ export default function App() {
     window.setTimeout(() => setToastVisible(false), 1800)
   }, [])
 
-  const scanWebRtc = useCallback(async (announce = true) => {
-    setWebrtcScanning(true)
-    try {
-      const webrtcResult = await checkWebRtcLeaks()
-      setWebrtc(webrtcResult)
-      if (announce) showToast('WebRTC privacy scan complete')
-    } finally {
-      setWebrtcScanning(false)
-    }
-  }, [showToast])
+  const scanWebRtc = useCallback(
+    async (announce = true) => {
+      setWebrtcScanning(true)
+      try {
+        const webrtcResult = await checkWebRtcLeaks()
+        setWebrtc(webrtcResult)
+        if (announce) showToast('WebRTC privacy scan complete')
+      } finally {
+        setWebrtcScanning(false)
+      }
+    },
+    [showToast],
+  )
 
   useEffect(() => {
     if (initialWebRtcScanStarted.current) return
@@ -137,9 +169,9 @@ export default function App() {
       const target = event.target as HTMLElement | null
       const targetIsEditable = Boolean(
         target &&
-          (target.tagName === 'INPUT' ||
-            target.tagName === 'TEXTAREA' ||
-            target.isContentEditable),
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.isContentEditable),
       )
       const hasSelection = Boolean(window.getSelection()?.toString())
       if (
@@ -158,7 +190,7 @@ export default function App() {
 
       event.preventDefault()
       void handleCopyIp().then((ok) => {
-        if (ok) showToast('IPv4 address copied!')
+        if (ok) showToast('IP address copied!')
       })
     }
 
@@ -166,260 +198,326 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [handleCopyIp, showToast])
 
-  const locationLine = [info?.city, info?.region, info?.country]
+  const history = useHistory(info, showToast)
+  const address = info?.ipv4 ?? info?.ipv6
+  const location = [info?.city, info?.region, info?.country]
     .filter(Boolean)
     .join(', ')
-
-  const mapUrl =
-    info?.latitude != null && info?.longitude != null
-      ? `https://www.openstreetmap.org/?mlat=${info.latitude}&mlon=${info.longitude}#map=11/${info.latitude}/${info.longitude}`
+  const { latency, jitter } = stats(metrics.samples)
+  const toggle = () => setTheme(theme === 'dark' ? 'light' : 'dark')
+  const coords =
+    info?.latitude != null && info.longitude != null
+      ? info.latitude + ', ' + info.longitude
       : null
-
-  const webrtcStatus = getWebRtcStatus(webrtc, webrtcScanning)
-  const reportData = info ? { ...info, webrtc } : null
-
-  const handleCopyCoords = async () => {
-    if (info?.latitude != null && info?.longitude != null) {
-      const text = `${info.latitude}, ${info.longitude}`
-      await navigator.clipboard.writeText(text)
-      setCoordCopied(true)
-      showToast('Coordinates copied!')
-      setTimeout(() => setCoordCopied(false), 1800)
-    }
+  function mask() {
+    hide(!hidden)
+    try {
+      localStorage.setItem('myip-hidden', hidden ? '0' : '1')
+    } catch {}
   }
-
+  function copy() {
+    if (hidden) {
+      showToast('Reveal details first')
+      return
+    }
+    void handleCopyIp().then((ok) =>
+      showToast(ok ? 'Address copied' : 'Copy unavailable'),
+    )
+  }
+  function details(rows: (string | null | undefined)[][]) {
+    return (
+      <dl>
+        {rows.map(([k, v]) => (
+          <div key={k}>
+            <dt>{k}</dt>
+            <dd>{hidden ? '••••••' : loading ? '…' : v || 'Unavailable'}</dd>
+          </div>
+        ))}
+      </dl>
+    )
+  }
   return (
-    <div className="atmosphere min-h-screen">
-      <div className="atmosphere-bg" aria-hidden="true" />
-      <div className="atmosphere-content mx-auto flex min-h-screen max-w-6xl flex-col px-4 py-5 sm:px-8 sm:py-8">
-        <Header
-          theme={theme}
-          onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
-          activeTab={activeTab}
-          onSelectTab={setActiveTab}
-          webrtcStatus={webrtcStatus}
-        />
-
-        <CommandMenu
-          theme={theme}
-          onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
-          onSelectTab={setActiveTab}
-          onRefresh={() => void load()}
-          onCopyIp={handleCopyIp}
-        />
-
-        <main className="flex-1 mt-6">
-          <div className="grid grid-cols-1 lg:grid-cols-[1fr_340px] gap-6">
-            <div className="flex flex-col gap-6">
-              <IpHero
-                ipv4={info?.ipv4 ?? null}
-                ipv6={info?.ipv6 ?? null}
-                latencyMs={info?.latencyMs ?? null}
-                asn={info?.asn}
-                isp={info?.isp}
-                isProxyOrHosting={info?.isProxyOrHosting}
-                fetchedAt={info?.fetchedAt ?? null}
-                loading={loading}
-                error={error}
-                onCopy={handleCopyIp}
-                onRefresh={() => void load()}
-                onCopied={() => showToast('IPv4 address copied!')}
-              />
-
-              {error && info?.ipv4 ? (
-                <p className="text-sm text-danger" role="alert">
-                  Partial refresh failed — showing last successful result. {error}
-                </p>
-              ) : null}
-
-              {/* Main Content Area based on Tab selection */}
-              <AnimatePresence mode="wait">
-                <motion.section
-                  key={activeTab}
-                  initial={{ opacity: 0, y: 10, filter: 'blur(4px)' }}
-                  animate={{ opacity: 1, y: 0, filter: 'blur(0px)' }}
-                  exit={{ opacity: 0, y: -10, filter: 'blur(4px)' }}
-                  transition={{ duration: 0.3, ease: 'easeOut' }}
-                  className="w-full"
+    <div className="shell">
+      <header className="top">
+        <div className="brand">
+          <img src="/favicon.svg" alt="" />
+          MyIP <b>Pro</b>
+        </div>
+        <nav>
+          {tabs.map(([id, title, Icon]) => (
+            <button
+              key={id}
+              aria-current={activeTab === id ? 'page' : undefined}
+              onClick={() => setActiveTab(id)}
+            >
+              <Icon />
+              {title}
+            </button>
+          ))}
+        </nav>
+        <button
+          className="btn"
+          aria-pressed={hidden}
+          onClick={mask}
+          title={hidden ? 'Reveal details' : 'Hide details'}
+        >
+          {hidden ? <Eye /> : <EyeOff />}
+          {hidden ? 'Reveal' : 'Hide'}
+          <span> details</span>
+        </button>
+        <button className="btn" onClick={toggle} title="Switch theme">
+          {theme === 'dark' ? <Sun /> : <Moon />}
+        </button>
+      </header>
+      <CommandMenu
+        theme={theme}
+        onToggleTheme={toggle}
+        onSelectTab={setActiveTab}
+        onRefresh={() => {
+          setActiveTab('overview')
+          void load()
+        }}
+        onCopyIp={copy}
+      />
+      <main key={activeTab} className="view">
+        {error && (
+          <div className="notice" role="alert">
+            {error}
+            <button className="btn" onClick={load}>
+              Retry
+            </button>
+          </div>
+        )}
+        {activeTab === 'overview' && (
+          <>
+            <section className="hero">
+              <div className="identity">
+                <div className="eyebrow">
+                  <span className={'pulse ' + (!address ? 'waiting' : '')} />
+                  {loading
+                    ? 'Checking connection'
+                    : address
+                      ? 'Public ' + (info?.ipv4 ? 'IPv4' : 'IPv6') + ' address'
+                      : 'Address unavailable'}
+                </div>
+                <h1
+                  className={
+                    loading ? 'skeleton' : !info?.ipv4 && !hidden ? 'v6' : ''
+                  }
                 >
-                  {activeTab === 'overview' && (
-                    <div className="grid gap-6">
-                      <div className="grid gap-6 sm:grid-cols-2">
-                        <InfoCard title="Autonomous System & Provider" icon={<Network size={16} strokeWidth={1.75} />}>
-                          {loading && !info ? (
-                            <SkeletonRows count={4} />
-                          ) : (
-                            <MetaList>
-                              <MetaRow label="ISP Name" value={display(info?.isp)} />
-                              <MetaRow label="Organization" value={display(info?.org)} />
-                              <MetaRow label="ASN Number" value={display(info?.asn)} mono />
-                              <MetaRow
-                                label="Latency RTT"
-                                value={
-                                  info?.latencyMs != null ? `${info.latencyMs} ms` : 'Unavailable'
-                                }
-                                mono
-                              />
-                              <MetaRow
-                                label="Privacy Threat"
-                                value={
-                                  info?.isProxyOrHosting == null ? (
-                                    <span className="font-semibold text-mute">Not evaluated</span>
-                                  ) : info.isProxyOrHosting ? (
-                                    <span className="font-semibold text-warning">VPN / Datacenter</span>
-                                  ) : (
-                                    <span className="font-semibold text-success">Residential / Standard</span>
-                                  )
-                                }
-                              />
-                            </MetaList>
-                          )}
-                        </InfoCard>
-
-                        <DevicePanel device={info?.device ?? device} />
-                      </div>
-                    </div>
-                  )}
-
-                  {activeTab === 'webrtc' && (
-                    <WebRtcPanel
-                      webrtc={webrtc}
-                      loading={webrtcScanning}
-                      onRecheck={() => void scanWebRtc()}
-                    />
-                  )}
-
-                  {activeTab === 'dns' && (
-                    <DnsBenchmarkPanel />
-                  )}
-
-                  {activeTab === 'cli' && (
-                    <CliExportPanel onCopied={() => showToast('Command snippet copied!')} />
-                  )}
-                </motion.section>
-              </AnimatePresence>
-            </div>
-
-            {/* Bento Sidebar for Map & Location */}
-            <div className="flex flex-col gap-6">
-              <InfoCard title="Location Radar" icon={<MapPin size={16} strokeWidth={1.75} />} className="flex-1 flex flex-col relative overflow-hidden">
-                {loading && !info ? (
-                  <SkeletonRows count={3} />
-                ) : (
-                  <div className="flex flex-col h-full z-10">
-                    <div>
-                      <p className="text-[11px] font-semibold tracking-widest text-mute uppercase">
-                        Routing Location
-                      </p>
-                      <p className="mt-1 font-display text-lg font-bold tracking-tight text-ink">
-                        {locationLine ? (
-                          <>
-                            {info?.flag ? <span className="mr-2 text-xl">{info.flag}</span> : null}
-                            {locationLine}
-                          </>
-                        ) : (
-                          <span className="text-mute">Location Unavailable</span>
-                        )}
-                      </p>
-                    </div>
-
-                    <div className="flex-1 -mx-4 -mb-4 mt-2 flex items-center justify-center min-h-[220px]">
-                      {info?.latitude != null && info?.longitude != null ? (
-                        <GlobeComponent latitude={info.latitude} longitude={info.longitude} />
-                      ) : (
-                        <div className="text-center text-mute text-sm">Waiting for coordinates...</div>
-                      )}
-                    </div>
-
-                    <div className="mt-auto pt-4 border-t border-line/40 z-10 relative bg-elevated/80 backdrop-blur-md -mx-2 px-2 -mb-2 pb-2 rounded-b-xl">
-                      <MetaList>
-                        <MetaRow
-                          label="Geo Coordinates"
-                          value={
-                            info?.latitude != null && info?.longitude != null
-                              ? `${info.latitude.toFixed(4)}, ${info.longitude.toFixed(4)}`
-                              : 'Unavailable'
-                          }
-                          mono
-                        />
-                        <MetaRow
-                          label="Timezone"
-                          value={display(info?.timezone)}
-                          mono
-                        />
-                      </MetaList>
-                      <div className="mt-3 flex justify-between gap-2">
-                         {mapUrl ? (
-                            <a
-                              href={mapUrl}
-                              target="_blank"
-                              rel="noreferrer"
-                              className="flex-1 text-center rounded-lg bg-soft/50 px-3 py-1.5 text-xs font-semibold text-ink hover:bg-soft"
-                            >
-                              Open Map
-                            </a>
-                          ) : null}
-                          {info?.latitude != null && info?.longitude != null ? (
-                            <button
-                              type="button"
-                              onClick={() => void handleCopyCoords()}
-                              className="flex-1 rounded-lg bg-soft/50 px-3 py-1.5 text-xs font-semibold text-ink hover:bg-soft"
-                            >
-                              {coordCopied ? 'Copied!' : 'Copy Coords'}
-                            </button>
-                          ) : null}
-                      </div>
-                    </div>
+                  {loading ? ' ' : hidden ? '•••.•••.•••.•••' : address || '—'}
+                </h1>
+                <div className="ip6">
+                  {info?.ipv4 || !address ? 'IPv6' : 'IPv4'}{' '}
+                  <code>
+                    {hidden
+                      ? 'Hidden'
+                      : loading
+                        ? 'Checking…'
+                        : info?.ipv4 && info.ipv6
+                          ? info.ipv6
+                          : 'Not detected'}
+                  </code>
+                </div>
+                <div className="actions">
+                  <button
+                    className="btn primary"
+                    disabled={!address || hidden}
+                    onClick={copy}
+                  >
+                    <Copy />
+                    Copy IP
+                  </button>
+                  <button className="btn" disabled={loading} onClick={load}>
+                    <RefreshCw className={loading ? 'animate-spin' : ''} />
+                    Refresh
+                  </button>
+                </div>
+                <div className="place">
+                  <MapPin />
+                  <div>
+                    <strong>
+                      {hidden
+                        ? 'Location hidden'
+                        : location ||
+                          (loading ? 'Locating…' : 'Location unavailable')}
+                    </strong>
+                    <small>Approximate IP location</small>
                   </div>
+                  {!hidden && coords && (
+                    <a
+                      title="View on OpenStreetMap"
+                      target="_blank"
+                      rel="noreferrer"
+                      href={
+                        'https://www.openstreetmap.org/?mlat=' +
+                        info?.latitude +
+                        '&mlon=' +
+                        info?.longitude
+                      }
+                    >
+                      <ArrowUpRight />
+                    </a>
+                  )}
+                </div>
+              </div>
+              <div className="map">
+                <GlobeComponent
+                  key={String(hidden) + info?.fetchedAt}
+                  latitude={hidden ? null : (info?.latitude ?? null)}
+                  longitude={hidden ? null : (info?.longitude ?? null)}
+                />
+                <small>Drag to rotate · Double-click to reset</small>
+              </div>
+            </section>
+            <div className="cards">
+              <section className="card">
+                <h2>
+                  <Network />
+                  Network
+                </h2>
+                {details([
+                  ['Provider', info?.isp],
+                  ['Organization', info?.org],
+                  ['ASN', info?.asn],
+                  ['Timezone', info?.timezone],
+                  [
+                    'Proxy / hosting',
+                    info?.isProxyOrHosting == null
+                      ? 'Unknown'
+                      : info.isProxyOrHosting
+                        ? 'Flagged'
+                        : 'Not flagged',
+                  ],
+                ])}
+                {!hidden && coords && (
+                  <button
+                    className="link"
+                    onClick={() =>
+                      navigator.clipboard.writeText(coords).then(
+                        () => showToast('Coordinates copied'),
+                        () => showToast('Copy unavailable'),
+                      )
+                    }
+                  >
+                    Copy coordinates <Copy />
+                  </button>
                 )}
-              </InfoCard>
+              </section>
+              <section className="card">
+                <h2>
+                  <Activity />
+                  Performance
+                </h2>
+                <div className="numbers">
+                  {[latency, jitter].map((n, i) => (
+                    <div key={i}>
+                      {i ? 'Jitter' : 'Latency'}
+                      <strong>
+                        {n ?? '—'} <small>ms</small>
+                      </strong>
+                    </div>
+                  ))}
+                </div>
+                {metrics.samples.length > 1 ? (
+                  <Plot values={metrics.samples} />
+                ) : (
+                  <p>
+                    Run a test to chart response times and measure download and
+                    upload speeds.
+                  </p>
+                )}
+                <button className="link" onClick={() => setActiveTab('speed')}>
+                  Open speed test <ChevronRight />
+                </button>
+              </section>
+              <section className="card">
+                <h2>
+                  <Monitor />
+                  Device
+                </h2>
+                {details([
+                  ['Browser', device.browser],
+                  ['System', device.os],
+                  ['Display', device.screen],
+                  ['Language', device.language],
+                  ['Touch', device.touchSupport ? 'Supported' : 'Not detected'],
+                ])}
+                {!hidden && (
+                  <details>
+                    <summary>More details</summary>
+                    {details([
+                      [
+                        'CPU threads',
+                        String(device.hardwareConcurrency ?? 'Unknown'),
+                      ],
+                      ['Memory', device.deviceMemory],
+                      ['Platform', device.platform],
+                      ['User agent', device.userAgent],
+                    ])}
+                  </details>
+                )}
+              </section>
             </div>
-          </div>
-          {/* Export & Client-Side Privacy Bar */}
-          <div className="mt-8 flex flex-wrap items-center justify-between gap-4 rounded-xl border border-line bg-soft/30 p-4">
-            <div className="flex flex-wrap items-center gap-3">
-              <JsonExport data={reportData} disabled={loading || !reportData} />
-            </div>
-
-            <div className="flex items-center gap-2 text-xs text-mute">
-              <span className="hidden sm:inline-block font-mono text-[10px] uppercase px-1.5 py-0.5 rounded bg-soft border border-line mr-1">⌘K</span>
-              <Shield size={14} className="text-success" />
-              <span>No first-party storage · No analytics</span>
-            </div>
-          </div>
-
-          <p className="mt-3 text-[11px] leading-relaxed text-mute">
-            Diagnostics run in your browser. Requests are sent directly to{' '}
-            <a
-              className="text-accent hover:underline"
-              href="https://www.ipify.org/"
-              target="_blank"
-              rel="noreferrer"
-            >
-              ipify
-            </a>
-            ,{' '}
-            <a
-              className="text-accent hover:underline"
-              href="https://ipwho.is/"
-              target="_blank"
-              rel="noreferrer"
-            >
-              ipwho.is
-            </a>
-            , Cloudflare, and Google; those providers may process connection data under their own
-            policies.
-          </p>
-        </main>
-
-        <footer className="mt-12 border-t border-line pt-6 text-center text-xs text-mute sm:text-left">
-          <p>
-            MyIP Pro — Built for developers, network engineers, and privacy-conscious users.
-          </p>
-        </footer>
-      </div>
-
-      <Toast message={toastMessage} visible={toastVisible} />
+            {info && (
+              <Reports
+                info={{ ...info, webrtc }}
+                metrics={metrics}
+                hidden={hidden}
+                notify={showToast}
+              />
+            )}
+          </>
+        )}
+        {activeTab === 'speed' && (
+          <Speed
+            data={metrics}
+            set={setMetrics}
+            done={(m) => history.record(m)}
+          />
+        )}
+        {activeTab === 'history' && (
+          <History
+            history={history}
+            hidden={hidden}
+            info={info}
+            metrics={metrics}
+          />
+        )}
+        {activeTab === 'dns' && <DnsBenchmarkPanel />}
+        {activeTab === 'cli' && (
+          <CliExportPanel onCopied={() => showToast('Command copied')} />
+        )}
+        {activeTab === 'webrtc' &&
+          (hidden ? (
+            <section className="card">
+              Reveal details to view WebRTC addresses.
+            </section>
+          ) : (
+            <WebRtcPanel
+              webrtc={webrtc}
+              loading={webrtcScanning}
+              onRecheck={() => scanWebRtc()}
+            />
+          ))}
+      </main>
+      <footer>
+        <span>
+          {info
+            ? 'Checked ' + new Date(info.fetchedAt).toLocaleTimeString()
+            : loading
+              ? 'Checking…'
+              : 'Offline or unavailable'}
+        </span>
+        <details>
+          <summary>About your data</summary>Lookups contact ipify, ipwho.is,
+          Cloudflare and Google. Hiding details masks this screen and downloads.
+          Network requests still expose your IP to providers. History is
+          optional and stored on this device. Map data from Natural Earth.
+        </details>
+        <span>Ctrl / ⌘ K</span>
+      </footer>
+      <Toast visible={toastVisible} message={toastMessage} />
     </div>
   )
 }

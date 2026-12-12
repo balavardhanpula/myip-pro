@@ -69,7 +69,7 @@ export function CliExportPanel({ onCopied }: { onCopied?: () => void }) {
           return (
             <div
               key={cmd.id}
-              className="flex flex-col justify-between rounded-xl border border-line bg-soft/40 p-4 transition hover:border-accent-secondary/40"
+              className="flex min-w-0 flex-col justify-between rounded-xl border border-line bg-soft/40 p-4 transition hover:border-accent-secondary/40"
             >
               <div>
                 <div className="flex items-center justify-between gap-2">
