@@ -8,6 +8,7 @@ export type WebRtcResult = {
 }
 
 function isPrivateIp(ip: string): boolean {
+  if (/^(?:f[cd][0-9a-f]{2}:|fe[89ab][0-9a-f]:|127\.)/i.test(ip)) return true
   if (ip.startsWith('10.') || ip.startsWith('192.168.')) return true
   if (ip.startsWith('172.')) {
     const parts = ip.split('.')
@@ -21,7 +22,9 @@ function isPrivateIp(ip: string): boolean {
   return false
 }
 
-export async function checkWebRtcLeaks(timeoutMs = 4000): Promise<WebRtcResult> {
+export async function checkWebRtcLeaks(
+  timeoutMs = 4000,
+): Promise<WebRtcResult> {
   const windowObj = typeof window !== 'undefined' ? window : null
   if (!windowObj) {
     return {
@@ -36,8 +39,11 @@ export async function checkWebRtcLeaks(timeoutMs = 4000): Promise<WebRtcResult> 
 
   const RTCPeerConnection =
     windowObj.RTCPeerConnection ||
-    (windowObj as unknown as { webkitRTCPeerConnection?: typeof window.RTCPeerConnection })
-      .webkitRTCPeerConnection
+    (
+      windowObj as unknown as {
+        webkitRTCPeerConnection?: typeof window.RTCPeerConnection
+      }
+    ).webkitRTCPeerConnection
 
   if (!RTCPeerConnection) {
     return {
@@ -111,19 +117,23 @@ export async function checkWebRtcLeaks(timeoutMs = 4000): Promise<WebRtcResult> 
         if (!event.candidate) return
         candidateCount++
 
-        const candidateString = event.candidate.candidate
-        const ipRegex =
-          /([0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}|[a-fA-F0-9]{1,4}(?::[a-fA-F0-9]{1,4}){7}|[a-fA-F0-9]{1,4}(?::[a-fA-F0-9]{1,4})*::[a-fA-F0-9]{0,4})/g
-
-        const matches = candidateString.match(ipRegex)
-        if (matches) {
-          for (const ip of matches) {
-            if (isPrivateIp(ip)) {
-              localIpsSet.add(ip)
-            } else {
-              publicIpsSet.add(ip)
-            }
-          }
+        const fields = event.candidate.candidate.split(/\s+/)
+        const related = fields.indexOf('raddr')
+        const addresses = [
+          event.candidate.address ?? fields[4],
+          event.candidate.relatedAddress,
+          related >= 0 ? fields[related + 1] : null,
+        ]
+        for (const ip of addresses) {
+          if (
+            !ip ||
+            ip === '0.0.0.0' ||
+            ip === '::' ||
+            !(/^[0-9.]+$/.test(ip) || ip.includes(':'))
+          )
+            continue
+          if (isPrivateIp(ip)) localIpsSet.add(ip)
+          else publicIpsSet.add(ip)
         }
       }
 

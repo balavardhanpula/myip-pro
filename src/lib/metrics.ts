@@ -1,4 +1,9 @@
-export type Metrics = { samples: number[]; down?: number; up?: number }
+export type Metrics = {
+  samples: number[]
+  down?: number
+  up?: number
+  completed?: boolean
+}
 export function stats(values: number[]) {
   if (!values.length) return { latency: null, jitter: null }
   const mean = (xs: number[]) =>
@@ -26,6 +31,7 @@ export function throughput(bytes: number, ms: number) {
 export async function measure(
   kind: 'ping' | 'down' | 'up',
   signal: AbortSignal,
+  progress?: (rate: number, fraction: number) => void,
 ) {
   const bytes = kind === 'ping' ? 0 : kind === 'down' ? 5000000 : 1000000
   const upload = kind === 'up'
@@ -41,6 +47,21 @@ export async function measure(
     signal: AbortSignal.any([signal, AbortSignal.timeout(15000)]),
   })
   if (!response.ok) throw Error('Measurement failed')
+  if (kind === 'down' && response.body && progress) {
+    const reader = response.body.getReader()
+    let received = 0
+    while (true) {
+      const { value, done } = await reader.read()
+      if (done) break
+      received += value.byteLength
+      progress(
+        throughput(received, performance.now() - start),
+        received / bytes,
+      )
+    }
+    if (received !== bytes) throw Error('Invalid payload')
+    return throughput(bytes, performance.now() - start)
+  }
   const data = await response.arrayBuffer()
   const elapsed = performance.now() - start
   if (!upload && data.byteLength !== bytes) throw Error('Invalid payload')

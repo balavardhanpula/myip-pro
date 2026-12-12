@@ -488,18 +488,14 @@ export default function App() {
         {activeTab === 'cli' && (
           <CliExportPanel onCopied={() => showToast('Command copied')} />
         )}
-        {activeTab === 'webrtc' &&
-          (hidden ? (
-            <section className="card">
-              Reveal details to view WebRTC addresses.
-            </section>
-          ) : (
-            <WebRtcPanel
-              webrtc={webrtc}
-              loading={webrtcScanning}
-              onRecheck={() => scanWebRtc()}
-            />
-          ))}
+        {activeTab === 'webrtc' && (
+          <WebRtcPanel
+            hidden={hidden}
+            webrtc={webrtc}
+            loading={webrtcScanning}
+            onRecheck={() => scanWebRtc()}
+          />
+        )}
       </main>
       <footer>
         <span>

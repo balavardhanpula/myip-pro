@@ -1,5 +1,14 @@
 import { useState, useEffect, useRef } from 'react'
-import { Activity, ArrowDown, ArrowUp, Play, Square } from 'lucide-react'
+import {
+  Activity,
+  ArrowDown,
+  ArrowUp,
+  Play,
+  Square,
+  Waves,
+  RotateCw,
+  Check,
+} from 'lucide-react'
 import { measure, stats, type Metrics } from '../lib/metrics'
 export function Plot({ values }: { values: number[] }) {
   const low = Math.min(...values, 0),
@@ -59,97 +68,280 @@ export function Speed({
   set: (m: Metrics) => void
   done: (m: Metrics) => void
 }) {
-  const [stage, stageSet] = useState('')
-  const [error, fail] = useState('')
+  const [phase, stage] = useState<
+    'ready' | 'ping' | 'down' | 'up' | 'complete' | 'stopped' | 'failed'
+  >(data.completed ? 'complete' : 'ready')
+  const [live, show] = useState<number | null>(null)
+  const [progress, advance] = useState(0)
   const controller = useRef<AbortController | null>(null)
+  const running = ['ping', 'down', 'up'].includes(phase)
+  const complete = phase === 'complete'
+  const { latency, jitter } = stats(data.samples)
+  const ping = phase === 'ping' || (complete && data.down == null)
+  const reading = complete ? (data.down ?? latency) : live
+  const label = {
+    ready: 'Ready to test',
+    ping: 'Measuring latency',
+    down: 'Downloading',
+    up: 'Uploading',
+    complete: 'Test complete',
+    stopped: 'Test stopped',
+    failed: 'Test interrupted',
+  }[phase]
   useEffect(() => () => controller.current?.abort(), [])
   async function run(full: boolean) {
     const c = new AbortController()
     controller.current = c
+    const pause = async (ms: number) => {
+      await new Promise((resolve) => setTimeout(resolve, ms))
+      c.signal.throwIfAborted()
+    }
     let m: Metrics = { samples: [] }
-    fail('')
+    stage('ping')
+    show(null)
+    advance(0)
     set(m)
     try {
-      for (let i = 0; i < 12; i++) {
-        stageSet('Latency · ' + (i + 1) + '/12')
+      for (let i = 1; i <= 12; i++) {
         const ms = await measure('ping', c.signal)
         m = { samples: [...m.samples, ms] }
         set(m)
-        await new Promise((resolve) => setTimeout(resolve, 300))
-        c.signal.throwIfAborted()
+        show(ms)
+        advance(i / 12)
+        await pause(190)
       }
       if (full) {
-        stageSet('Downloading…')
-        m = { ...m, down: await measure('down', c.signal) }
-        set(m)
-        stageSet('Uploading…')
-        m = { ...m, up: await measure('up', c.signal) }
-        set(m)
+        for (const kind of ['down', 'up'] as const) {
+          stage(kind)
+          show(null)
+          advance(0)
+          const rate = await measure(kind, c.signal, (speed, fraction) => {
+            show(speed)
+            advance(fraction)
+          })
+          c.signal.throwIfAborted()
+          m = { ...m, [kind]: rate }
+          set(m)
+          show(rate)
+          advance(1)
+          await pause(850)
+        }
       }
+      m = { ...m, completed: true }
+      set(m)
+      stage('complete')
       done(m)
     } catch {
-      fail(
-        c.signal.aborted
-          ? 'Test stopped.'
-          : 'Test interrupted. Cloudflare could not complete this request. Try again later.',
-      )
-    } finally {
-      stageSet('')
+      stage(c.signal.aborted ? 'stopped' : 'failed')
     }
   }
-  const { latency, jitter } = stats(data.samples)
+  const cards = [
+    {
+      name: 'Download',
+      icon: ArrowDown,
+      value: data.down,
+      color: 'var(--accent)',
+      unit: 'Mbps',
+    },
+    {
+      name: 'Upload',
+      icon: ArrowUp,
+      value: data.up,
+      color: 'var(--violet)',
+      unit: 'Mbps',
+    },
+    {
+      name: 'Latency',
+      icon: Activity,
+      value: latency,
+      color: 'var(--success)',
+      unit: 'ms',
+    },
+    {
+      name: 'Jitter',
+      icon: Waves,
+      value: jitter,
+      color: 'var(--gold)',
+      unit: 'ms',
+    },
+  ]
   return (
-    <section className="card speed">
-      <h2>
-        <Activity />
-        Speed test
-      </h2>
-      <p>
-        Measure your connection to Cloudflare. The full test transfers about 6
-        MB. Results include browser and network overhead.
-      </p>
-      <div className="numbers">
-        {[
-          ['Latency', latency, 'ms'],
-          ['Jitter', jitter, 'ms'],
-          ['Download', data.down, 'Mbps'],
-          ['Upload', data.up, 'Mbps'],
-        ].map(([name, value, unit], i) => (
-          <div key={name}>
-            {i === 2 ? <ArrowDown /> : i === 3 ? <ArrowUp /> : null}
-            {name}
-            <strong>
-              {value ?? '—'} <small>{unit}</small>
-            </strong>
+    <section className="instrument" data-phase={phase}>
+      <div className="dialArea">
+        <div className="phaseLabel" role="status">
+          {complete ? (
+            <Check />
+          ) : running ? (
+            <span className="signalDot" />
+          ) : null}
+          {label}
+        </div>
+        <div className="dial">
+          <Gauge
+            value={running || complete ? reading : null}
+            busy={running && reading === null}
+            ping={ping}
+          />
+          {running || complete ? (
+            <div className="readout">
+              <small>
+                {ping ? 'Latency' : phase === 'up' ? 'Upload' : 'Download'}
+              </small>
+              <strong>
+                {reading == null ? '—' : ping ? reading : reading.toFixed(1)}
+              </strong>
+              <span>{ping ? 'ms' : 'Mbps'}</span>
+            </div>
+          ) : (
+            <button
+              className="launch"
+              onClick={() => run(true)}
+              aria-label="Run speed test"
+            >
+              <Play fill="currentColor" />
+              Start
+            </button>
+          )}
+          <div className="dialControls">
+            {running ? (
+              <button
+                className="btn"
+                onClick={() => controller.current?.abort()}
+              >
+                <Square />
+                Stop
+              </button>
+            ) : complete ? (
+              <button className="btn" onClick={() => run(true)}>
+                <RotateCw />
+                Test again
+              </button>
+            ) : (
+              <button className="miniLink" onClick={() => run(false)}>
+                Latency only
+              </button>
+            )}
           </div>
-        ))}
+        </div>
+        {running && (
+          <div className="meter">
+            <div style={{ width: 100 * progress + '%' }} />
+          </div>
+        )}
+        <p>
+          {phase === 'failed'
+            ? 'Cloudflare did not complete the test. Check your connection and retry.'
+            : phase === 'ping'
+              ? data.samples.length + ' of 12 timing samples'
+              : phase === 'down'
+                ? Math.round(progress * 100) + '% of 5 MB received'
+                : phase === 'up'
+                  ? progress
+                    ? 'Upload measured'
+                    : 'Sending 1 MB to Cloudflare…'
+                  : 'Cloudflare · About 6 MB per full test'}
+        </p>
       </div>
-      <Plot values={data.samples} />
-      <p role="status">
-        {error ||
-          stage ||
-          (data.samples.length === 12
-            ? 'Samples recorded · ' + data.samples.length + ' timing samples'
-            : 'Ready to test')}
-      </p>
-      <div className="actions">
-        {stage ? (
-          <button className="btn" onClick={() => controller.current?.abort()}>
-            <Square />
-            Stop
+      <div className="performance">
+        <h2>Connection performance</h2>
+        <div className="tiles">
+          {cards.map(({ name, icon: Icon, value, color, unit }) => (
+            <div key={name}>
+              <span style={{ color }}>
+                <Icon />
+                {name}
+              </span>
+              <strong>{value ?? '—'}</strong> {unit}
+            </div>
+          ))}
+        </div>
+        <div className="trace">
+          <div>
+            Response time <small>{data.samples.length} / 12 samples</small>
+          </div>
+          <Plot values={data.samples} />
+        </div>
+        <p>
+          {complete
+            ? 'Times include browser and network overhead.'
+            : 'The graph tracks each round trip. Jitter shows how much those times vary.'}
+        </p>
+        {complete && (
+          <button className="miniLink" onClick={() => run(false)}>
+            Test latency only
           </button>
-        ) : (
-          <>
-            <button className="btn primary" onClick={() => run(true)}>
-              <Play />
-              Run speed test
-            </button>
-            <button className="btn" onClick={() => run(false)}>
-              Latency only
-            </button>
-          </>
         )}
       </div>
     </section>
+  )
+}
+function Gauge({
+  value,
+  busy,
+  ping,
+}: {
+  value: number | null
+  busy: boolean
+  ping: boolean
+}) {
+  const max = ping ? 300 : 1000
+  const ratio = (v: number) =>
+    Math.min(1, Math.log1p(v / 10) / Math.log1p(max / 10))
+  const tick = (i: number, r: number) => {
+    const a = ((140 + i * 260) * Math.PI) / 180
+    return { x: 180 + r * Math.cos(a), y: 180 + r * Math.sin(a) }
+  }
+  const arc = 'M 66.625 275.13 A 148 148 0 1 1 293.375 275.13'
+  return (
+    <svg className="scale" viewBox="0 0 360 320" aria-hidden="true">
+      <path
+        d={arc}
+        stroke="var(--border)"
+        strokeWidth="9"
+        fill="none"
+        strokeLinecap="round"
+      />
+      {Array.from({ length: 81 }, (_, i) => {
+        const a = tick(i / 80, 161),
+          b = tick(i / 80, i % 5 ? 166 : 172)
+        return (
+          <line
+            key={i}
+            x1={a.x}
+            y1={a.y}
+            x2={b.x}
+            y2={b.y}
+            stroke="currentColor"
+            opacity={i % 5 ? 0.32 : 0.8}
+          />
+        )
+      })}
+      {(ping
+        ? [0, 10, 25, 50, 100, 200, 300]
+        : [0, 10, 25, 50, 100, 250, 500, 1000]
+      ).map((v) => (
+        <text
+          key={v}
+          {...tick(ratio(v), 124)}
+          textAnchor="middle"
+          dominantBaseline="central"
+          fill="var(--muted)"
+          fontSize="11"
+        >
+          {v}
+        </text>
+      ))}
+      <path
+        className={busy ? 'sweep' : 'fillArc'}
+        d={arc}
+        pathLength="100"
+        strokeDasharray="100"
+        strokeDashoffset={value == null ? 100 : 100 - 100 * ratio(value)}
+        strokeWidth="9"
+        fill="none"
+        stroke="currentColor"
+        strokeLinecap="round"
+      />
+    </svg>
   )
 }

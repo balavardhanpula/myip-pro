@@ -43,3 +43,28 @@ test('offline lookups report failure', async (t) => {
   })
   await assert.rejects(fetchNetworkInfo({}), /lookup services/)
 })
+test('streaming progress follows actual received bytes', async (t) => {
+  const fractions = []
+  const stream = new ReadableStream({
+    start(controller) {
+      controller.enqueue(new Uint8Array(1000000))
+      controller.enqueue(new Uint8Array(4000000))
+      controller.close()
+    },
+  })
+  t.mock.method(globalThis, 'fetch', async () => new Response(stream))
+  const rate = await measure(
+    'down',
+    new AbortController().signal,
+    (_, fraction) => fractions.push(fraction),
+  )
+  assert.deepEqual(fractions, [0.2, 1])
+  assert.ok(rate > 0)
+})
+test('rejects a partial stream even if the server reports success', async (t) => {
+  t.mock.method(globalThis, 'fetch', async () => new Response('short'))
+  await assert.rejects(
+    measure('down', new AbortController().signal, () => {}),
+    /Invalid payload/,
+  )
+})
