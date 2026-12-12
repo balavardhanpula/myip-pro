@@ -1,3 +1,4 @@
+import { Results, type Previous } from './Results'
 import { sustained } from '../lib/sustained'
 import { useState, useEffect, useRef } from 'react'
 import {
@@ -61,14 +62,17 @@ export function Plot({ values }: { values: number[] }) {
   )
 }
 export function Speed({
+  previous,
   data,
   set,
   done,
 }: {
+  previous?: Previous
   data: Metrics
   set: (m: Metrics) => void
   done: (m: Metrics) => void
 }) {
+  const [review, reviewSet] = useState(true)
   const [phase, stage] = useState<
     'ready' | 'ping' | 'down' | 'up' | 'complete' | 'stopped' | 'failed'
   >(data.completed ? 'complete' : 'ready')
@@ -93,7 +97,8 @@ export function Speed({
     failed: 'Test interrupted',
   }[phase]
   useEffect(() => () => controller.current?.abort(), [])
-  async function run(full: boolean) {
+  async function run(full: boolean, useAdvanced = advanced) {
+    reviewSet(true)
     const c = new AbortController()
     controller.current = c
     const pause = async (ms: number) => {
@@ -102,14 +107,15 @@ export function Speed({
     }
     let m: Metrics = {
       samples: [],
-      mode: !full ? 'Latency' : advanced ? 'Advanced' : 'Quick',
+      runId: crypto.randomUUID(),
+      mode: !full ? 'Latency' : useAdvanced ? 'Advanced' : 'Quick',
     }
     stage('ping')
     show(null)
     advance(0)
     set(m)
     try {
-      if (full && advanced) await measure('ping', c.signal)
+      if (full && useAdvanced) await measure('ping', c.signal)
       for (let i = 1; i <= 12; i++) {
         const ms = await measure('ping', c.signal)
         m = { ...m, samples: [...m.samples, ms] }
@@ -126,11 +132,13 @@ export function Speed({
           usage(0)
           probe(null)
           let rate: number
-          if (advanced) {
+          if (useAdvanced) {
+            const trace: number[] = []
             const result = await sustained(
               kind,
               c.signal,
               (speed, fraction, received, ms) => {
+                if (speed != null) trace.push(speed)
                 show(speed)
                 advance(fraction)
                 usage(received)
@@ -140,6 +148,7 @@ export function Speed({
             rate = result.speed
             m = {
               ...m,
+              traces: { ...m.traces, [kind]: trace },
               [kind + 'Latency']: result.loaded,
               capped: m.capped || result.capped,
             }
@@ -165,6 +174,18 @@ export function Speed({
       stage(c.signal.aborted ? 'stopped' : 'failed')
     }
   }
+  if (complete && review && data.down != null && data.up != null)
+    return (
+      <Results
+        data={data}
+        previous={previous}
+        back={() => reviewSet(false)}
+        repeat={() => {
+          choose(data.mode === 'Advanced')
+          void run(true, data.mode === 'Advanced')
+        }}
+      />
+    )
   const cards = [
     {
       name: 'Download',
@@ -303,6 +324,11 @@ export function Speed({
       </div>
       <div className="performance">
         <h2>Connection performance</h2>
+        {complete && data.down != null && (
+          <button className="miniLink" onClick={() => reviewSet(true)}>
+            View results
+          </button>
+        )}
         <div className="tiles">
           {cards.map(({ name, icon: Icon, value, color, unit }) => (
             <div key={name}>

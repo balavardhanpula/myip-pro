@@ -4,6 +4,7 @@ import { safeReport, type Metrics } from '../lib/metrics'
 import type { NetworkInfo } from '../lib/fetchNetworkInfo'
 const key = 'myip-sessions-v1'
 type Entry = ReturnType<typeof safeReport> & {
+  runId?: string
   time: string
   ip: string
   provider: string
@@ -33,6 +34,7 @@ export function useHistory(
   function record(m: Metrics, enable = false) {
     if (!info || (!items && !enable)) return
     const row = {
+      runId: m.runId,
       ip: info.ipv4 ?? info.ipv6 ?? '',
       provider: info.isp ?? '—',
       time: new Date().toISOString(),

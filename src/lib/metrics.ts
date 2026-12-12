@@ -3,6 +3,8 @@ export type Metrics = {
   down?: number
   up?: number
   completed?: boolean
+  traces?: Partial<Record<'down' | 'up', number[]>>
+  runId?: string
   mode?: 'Advanced' | 'Quick' | 'Latency'
   downLatency?: number | null
   upLatency?: number | null

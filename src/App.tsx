@@ -471,6 +471,12 @@ export default function App() {
         )}
         {activeTab === 'speed' && (
           <Speed
+            previous={history.items?.find(
+              (row) =>
+                row.testMode === metrics.mode &&
+                row.runId !== metrics.runId &&
+                row.downloadMbps != null,
+            )}
             data={metrics}
             set={setMetrics}
             done={(m) => history.record(m)}

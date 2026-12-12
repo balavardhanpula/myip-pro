@@ -58,3 +58,9 @@ Quick measures 12 HTTP round trips, then a 5 MB download and a 1 MB upload. Adva
 History is off by default. Enabling it keeps up to 20 entries on this device, including addresses, provider, timestamps and performance. Turning history off deletes the entries. Hide details masks identifying data in the interface and limits JSON and PDF downloads to performance metrics. Shared text always uses this restricted format. Full reports may include personal information.
 
 The installable app caches static assets only. Fresh network measurements require connectivity. Run npm run check and npm run build with Node 24 before deployment.
+
+## Results
+
+Quick and Advanced tests show estimated suitability for six activities. These use MyIP Pro thresholds and do not contact streaming or gaming services. Expand each activity to see the targets. The quality score averages the available download, upload, idle response, jitter and loaded-delay scores. Missing probes produce a partial estimate. Bufferbloat is estimated from the largest observed increase over idle latency. These estimates are heuristics, not service guarantees.
+
+Advanced charts show rolling rates from the transfer samples. Quick shows single-transfer results. With local history enabled, comparisons use the previous saved test of the same mode. The PNG share card includes only the mode, estimated score, speed, latency and jitter. The download calculator uses decimal GB and assumes a constant rate.
