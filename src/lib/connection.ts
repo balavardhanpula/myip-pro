@@ -76,7 +76,7 @@ export async function fetchPrefix(
 ): Promise<Lookup<{ prefix: string; asns: string[] }>> {
   try {
     const res = await fetch(
-      'https://stat.ripe.net/data/network-info/data.json?sourceapp=myip-pro&resource=' +
+      'https://stat.ripe.net/data/network-info/data.json?sourceapp=ping-pro&resource=' +
         encodeURIComponent(ip),
       { signal: within(6000, signal) },
     )

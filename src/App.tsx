@@ -632,7 +632,7 @@ export default function App() {
       <header className="top">
         <div className="brand">
           <img src="/favicon.svg" alt="" />
-          MyIP <b>Pro</b>
+          Ping <b>Pro</b>
         </div>
         <h1 className="sr-only">{BRAND} network diagnostics</h1>
         <nav aria-label="Sections">

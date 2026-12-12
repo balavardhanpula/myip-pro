@@ -4,8 +4,17 @@
  * tool, so search engines see a separate page for each.
  * The brand lives here so a rename touches one place.
  */
-export const BRAND = 'MyIP Pro'
-export const ORIGIN = 'https://ip.balavardhan.dev'
+export const BRAND = 'Ping Pro'
+export const ORIGIN = 'https://ping.balavardhan.dev'
+/** Earlier addresses of the app. Visits there move to ORIGIN. */
+export const LEGACY_HOSTS = ['ip.balavardhan.dev']
+
+/** The same page at ORIGIN when the app is opened at an old address. */
+export function legacyRedirect(href: string): string | null {
+  const url = new URL(href)
+  if (!LEGACY_HOSTS.includes(url.hostname)) return null
+  return ORIGIN + url.pathname + url.search + url.hash
+}
 
 export type RouteId =
   | 'overview'

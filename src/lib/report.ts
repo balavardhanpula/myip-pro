@@ -69,7 +69,7 @@ export function downloadJson(
   const summary = safeReport(metrics)
   const report = hidden || !info ? summary : { ...info, ...summary }
   download(
-    'myip-report.json',
+    'ping-pro-report.json',
     new Blob([JSON.stringify(report, null, 2)], { type: 'application/json' }),
   )
 }
@@ -202,5 +202,5 @@ export async function downloadPdf(
       16,
       y,
     )
-  doc.save('myip-report.pdf')
+  doc.save('ping-pro-report.pdf')
 }

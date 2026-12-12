@@ -1,4 +1,5 @@
 import type { Metrics } from './metrics.ts'
+import { ORIGIN } from './routes.ts'
 
 /** User-facing name for a test mode. Stored values stay unchanged. */
 export function modeLabel(mode: Metrics['mode'] | string | undefined) {
@@ -30,4 +31,4 @@ export function loadedText(
 }
 
 /** Public address shown on shared images. */
-export const SITE = 'ip.balavardhan.dev'
+export const SITE = new URL(ORIGIN).host

@@ -13,7 +13,7 @@ import {
 import { advice } from './advice.ts'
 import { shareFragment, readFragment, sharedMetrics } from './shareLink.ts'
 import { stats } from './metrics.ts'
-import { routeFromPath, ROUTES } from './routes.ts'
+import { routeFromPath, ROUTES, legacyRedirect, BRAND } from './routes.ts'
 import { headTags, withRoute, sitemap } from './seo.ts'
 import { summaryText } from './report.ts'
 
@@ -231,4 +231,14 @@ test('summary includes responsiveness', () => {
     summaryText(run),
     /Responsiveness: \d+ RPM \((High|Medium|Low)\)/,
   )
+})
+
+test('old address redirects to the same page at the new one', () => {
+  assert.equal(BRAND, 'Ping Pro')
+  assert.equal(
+    legacyRedirect('https://ip.balavardhan.dev/speed/?x=1#r=abc'),
+    'https://ping.balavardhan.dev/speed/?x=1#r=abc',
+  )
+  assert.equal(legacyRedirect('https://ping.balavardhan.dev/dns/'), null)
+  assert.equal(legacyRedirect('http://localhost:4173/'), null)
 })

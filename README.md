@@ -1,8 +1,8 @@
-# MyIP Pro
+# Ping Pro
 
-Small whatismyip-style network tool — public IP, approximate location, ISP, and device details. Portfolio tool alongside [Img Magic Pro](https://img.balavardhan.dev/).
+Browser-based network check-up: public IP, location and ISP, speed test with bufferbloat and responsiveness, WebRTC leak and VPN check, DNS benchmark and IPv6 test. Portfolio tool alongside [Img Magic Pro](https://img.balavardhan.dev/). Formerly MyIP Pro.
 
-**Target domain:** `ip.balavardhan.dev`
+**Domain:** `ping.balavardhan.dev` (the old `ip.balavardhan.dev` redirects here)
 
 ## Features
 
@@ -50,7 +50,8 @@ Static Vite build — works on **Cloudflare Pages** or **Vercel**.
 1. Connect the repo
 2. Build command: `npm run build`
 3. Output directory: `dist`
-4. Point `ip.balavardhan.dev` (or `myip.balavardhan.dev`) at the project
+4. Point `ping.balavardhan.dev` at the project
+5. Keep `ip.balavardhan.dev` pointed at the same project, or set a host-level 301 redirect to `ping.balavardhan.dev`. Either way, old links land on the same page at the new address: the app sends visitors from the old host to the same path, query and `#fragment` on the new one, and every page's canonical link names the new address.
 
 The build writes one HTML page per tool, such as `dist/speed/index.html`, each with its own title, description and canonical link, plus `sitemap.xml` and `robots.txt`. Both hosts serve these folders without extra configuration. Page addresses, titles and the brand name live in `src/lib/routes.ts`.
 
@@ -82,6 +83,6 @@ The installable app caches static assets only. Fresh network measurements requir
 
 ## Results
 
-Completed speed tests show estimated suitability for six activities. These use MyIP Pro thresholds and do not contact streaming or gaming services. Expand each activity to see the targets. The quality score averages the available download, upload, idle response, jitter and loaded-delay scores. Missing probes produce a partial estimate. Bufferbloat is estimated from the largest observed increase over idle latency. These estimates are heuristics, not service guarantees.
+Completed speed tests show estimated suitability for six activities. These use Ping Pro thresholds and do not contact streaming or gaming services. Expand each activity to see the targets. The quality score averages the available download, upload, idle response, jitter and loaded-delay scores. Missing probes produce a partial estimate. Bufferbloat is estimated from the largest observed increase over idle latency. These estimates are heuristics, not service guarantees.
 
 Charts show rolling rates from the transfer samples. Legacy Quick results remain in local history and are excluded from new speed comparisons. With local history enabled, comparisons use the previous saved test of the same mode. The PNG share card includes only the mode, estimated score, speed, latency and jitter. The download calculator uses decimal GB and assumes a constant rate.

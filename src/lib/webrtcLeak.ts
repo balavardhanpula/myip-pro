@@ -151,7 +151,7 @@ export async function checkWebRtcLeaks(
         ],
       })
 
-      pc.createDataChannel('myip-pro-leak-test')
+      pc.createDataChannel('ping-pro-leak-test')
 
       pc.onicecandidate = (event) => {
         // A null candidate means gathering is complete.

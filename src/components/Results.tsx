@@ -254,7 +254,7 @@ async function share(data: Metrics, score: number, partial: boolean) {
   const blob = await new Promise<Blob>((resolve, reject) =>
     canvas.toBlob((b) => (b ? resolve(b) : reject())),
   )
-  const file = new File([blob], 'myip-results.png', { type: 'image/png' })
+  const file = new File([blob], 'ping-pro-results.png', { type: 'image/png' })
   if (navigator.canShare?.({ files: [file] })) {
     await navigator.share({ files: [file] })
     return 'Share complete'

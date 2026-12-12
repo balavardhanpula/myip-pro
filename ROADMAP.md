@@ -7,7 +7,8 @@ Fixes and features from the December 2026 review of the `preview` branch, in thr
 | 1 | Correctness and trust: bugs and measurement accuracy | ✅ Done |
 | 2 | UI/UX, accessibility and performance | ✅ Done |
 | 3 | New features and SEO | ✅ Done, awaiting review on `preview` |
-| Later | Rename, packet loss | ⏸ On hold |
+| Rename | Ping Pro at `ping.balavardhan.dev` | ✅ Done, awaiting review on `preview` |
+| Later | Packet loss, VPN lookup service | ⏸ Optional |
 
 ---
 
@@ -185,8 +186,10 @@ Goal: clearly better than whatismyip, ipleak and fast.com.
 
 ## Later
 
-- [ ] **Rename (on hold until all changes are done).** Recommended: NetVitals Pro at `net.balavardhan.dev`, after a trademark search.
-  - Change `BRAND` and `ORIGIN` in `src/lib/routes.ts`, the header logo text and the icons.
-  - Redirect `ip.balavardhan.dev`, and keep "What's my IP" in the home page title.
+- [x] **Renamed to Ping Pro** at `ping.balavardhan.dev`.
+  - The name, address and page titles come from `src/lib/routes.ts`. The header, install name, share card, PDF and download file names follow.
+  - Visits to `ip.balavardhan.dev` move to the same page on the new address, shared result links included. Canonical links name the new address.
+  - The icon stays: its pulsing signal already fits the name.
+  - Still to do outside the code: point `ping.balavardhan.dev` at the host, ideally add a host-level 301 from `ip.balavardhan.dev`, and run a trademark search for "Ping Pro".
 - [ ] **Packet loss (optional).** Needs a small Cloudflare Worker that issues TURN credentials, the first piece of server code.
 - [ ] **Optional VPN lookup service** such as ipapi.is, for more accurate VPN and Tor detection. It would send visitors' IPs to one more third party.
