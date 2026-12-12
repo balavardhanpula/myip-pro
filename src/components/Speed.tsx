@@ -11,7 +11,13 @@ import {
   RotateCw,
   Check,
 } from 'lucide-react'
-import { measureLatency, stats, type Metrics } from '../lib/metrics'
+import {
+  measureLatency,
+  pause,
+  stats,
+  uniqueId,
+  type Metrics,
+} from '../lib/metrics'
 export function Plot({ values }: { values: number[] }) {
   const low = Math.min(...values, 0),
     high = Math.max(...values, 10) * 1.15
@@ -61,21 +67,29 @@ export function Plot({ values }: { values: number[] }) {
     </svg>
   )
 }
+export type Phase =
+  | 'ready'
+  | 'ping'
+  | 'down'
+  | 'up'
+  | 'complete'
+  | 'stopped'
+  | 'failed'
 export function Speed({
   previous,
   data,
   set,
   done,
+  onPhase,
 }: {
   previous?: Previous
   data: Metrics
   set: (m: Metrics) => void
   done: (m: Metrics) => void
+  onPhase?: (phase: Phase) => void
 }) {
   const [review, reviewSet] = useState(true)
-  const [phase, stage] = useState<
-    'ready' | 'ping' | 'down' | 'up' | 'complete' | 'stopped' | 'failed'
-  >(data.completed ? 'complete' : 'ready')
+  const [phase, stage] = useState<Phase>(data.completed ? 'complete' : 'ready')
   const [bytes, usage] = useState(0)
   const [loaded, probe] = useState<number | null>(null)
   const [live, show] = useState<number | null>(null)
@@ -95,33 +109,39 @@ export function Speed({
     stopped: 'Test stopped',
     failed: 'Test interrupted',
   }[phase]
+  // A test started earlier must report through the latest callbacks.
+  const callbacks = useRef({ done, onPhase })
+  useEffect(() => {
+    callbacks.current = { done, onPhase }
+  })
+  useEffect(() => {
+    callbacks.current.onPhase?.(phase)
+  }, [phase])
   useEffect(() => () => controller.current?.abort(), [])
   async function run(full: boolean) {
+    if (controller.current && !controller.current.signal.aborted) return
     reviewSet(true)
     const c = new AbortController()
     controller.current = c
-    const pause = async (ms: number) => {
-      await new Promise((resolve) => setTimeout(resolve, ms))
-      c.signal.throwIfAborted()
-    }
-    let m: Metrics = {
-      samples: [],
-      runId: crypto.randomUUID(),
-      mode: full ? 'Advanced' : 'Latency',
-    }
     stage('ping')
     show(null)
     advance(0)
-    set(m)
     try {
-      if (full) await measureLatency(c.signal)
+      let m: Metrics = {
+        samples: [],
+        runId: uniqueId(),
+        mode: full ? 'Advanced' : 'Latency',
+      }
+      set(m)
+      // Untimed warm-up so connection setup is not counted as latency.
+      await measureLatency(c.signal)
       for (let i = 1; i <= 12; i++) {
         const ms = await measureLatency(c.signal)
         m = { ...m, samples: [...m.samples, ms] }
         set(m)
         show(ms)
         advance(i / 12)
-        await pause(190)
+        await pause(190, c.signal)
       }
       if (full) {
         for (const kind of ['down', 'up'] as const) {
@@ -143,6 +163,8 @@ export function Speed({
             },
           )
           const rate = result.speed
+          usage(result.bytes)
+          probe(result.loaded)
           m = {
             ...m,
             traces: { ...m.traces, [kind]: trace },
@@ -154,15 +176,17 @@ export function Speed({
           set(m)
           show(rate)
           advance(1)
-          await pause(850)
+          await pause(850, c.signal)
         }
       }
       m = { ...m, completed: true }
       set(m)
       stage('complete')
-      done(m)
+      callbacks.current.done(m)
     } catch {
       stage(c.signal.aborted ? 'stopped' : 'failed')
+    } finally {
+      c.abort()
     }
   }
   if (complete && review && data.down != null && data.up != null)
@@ -275,22 +299,26 @@ export function Speed({
         )}
         <p>
           {phase === 'failed'
-            ? 'Cloudflare did not complete the test. Check your connection and retry.'
-            : phase === 'ping'
-              ? data.samples.length + ' of 12 timing samples'
-              : running
-                ? (bytes / 1e6).toFixed(2) +
-                  ' MB ' +
-                  (phase === 'down' ? 'received' : 'confirmed') +
-                  ' · ' +
-                  (loaded == null
-                    ? 'Checking latency…'
-                    : loaded + ' ms under load')
-                : complete
-                  ? data.mode +
+            ? navigator.onLine === false
+              ? 'You appear to be offline. Reconnect and retry.'
+              : 'Cloudflare did not complete the test. Check your connection and retry.'
+            : phase === 'stopped'
+              ? 'Test stopped. Partial results are not saved or exported.'
+              : phase === 'ping'
+                ? data.samples.length + ' of 12 timing samples'
+                : running
+                  ? (bytes / 1e6).toFixed(2) +
+                    ' MB ' +
+                    (phase === 'down' ? 'received' : 'confirmed') +
                     ' · ' +
-                    (data.capped ? 'Data limit reached' : 'Cloudflare')
-                  : 'Test server · Cloudflare'}
+                    (loaded == null
+                      ? 'Checking latency…'
+                      : loaded + ' ms under load')
+                  : complete
+                    ? data.mode +
+                      ' · ' +
+                      (data.capped ? 'Data limit reached' : 'Cloudflare')
+                    : 'Test server · Cloudflare'}
         </p>
       </div>
       <div className="performance">

@@ -279,6 +279,24 @@ nav button[aria-current],
 .top .btn:last-child {
   padding: 11px;
 }
+.stack {
+  display: grid;
+  gap: 18px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.view[hidden] {
+  display: none;
+}
+.runPill {
+  color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 40%, var(--border));
+}
+.caption {
+  display: block;
+  margin-top: 6px;
+  font-size: 12px;
+  color: var(--muted);
+}
 .view {
   display: grid;
   gap: 18px;
@@ -613,6 +631,7 @@ footer details {
     margin-top: 18px;
   }
   .cards,
+  .stack,
   .view {
     gap: 12px;
   }

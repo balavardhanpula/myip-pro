@@ -1,3 +1,5 @@
+import { median } from './metrics.ts'
+
 export type DnsTarget = {
   id: string
   name: string
@@ -39,11 +41,10 @@ type DnsJsonResponse = {
   Answer?: unknown[]
 }
 
-async function pingTarget(target: DnsTarget, timeoutMs = 5000): Promise<DnsPingResult> {
+async function query(target: DnsTarget, timeoutMs: number): Promise<number> {
   const start = performance.now()
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), timeoutMs)
-
   try {
     const response = await fetch(target.endpoint, {
       method: 'GET',
@@ -55,10 +56,31 @@ async function pingTarget(target: DnsTarget, timeoutMs = 5000): Promise<DnsPingR
     if (!response.ok) throw new Error(`DoH request failed (${response.status})`)
 
     const payload = (await response.json()) as DnsJsonResponse
-    if (payload.Status !== 0) throw new Error(`DNS response status ${payload.Status ?? 'unknown'}`)
+    if (payload.Status !== 0)
+      throw new Error(`DNS response status ${payload.Status ?? 'unknown'}`)
+    return performance.now() - start
+  } finally {
+    clearTimeout(timer)
+  }
+}
 
-    const elapsed = Math.round(performance.now() - start)
-    
+export const DNS_SAMPLES = 4
+
+/**
+ * One untimed warm-up query so connection setup (DNS, TCP, TLS) is excluded,
+ * then the median of several timed queries.
+ */
+async function pingTarget(
+  target: DnsTarget,
+  timeoutMs = 5000,
+): Promise<DnsPingResult> {
+  try {
+    await query(target, timeoutMs)
+    const timings: number[] = []
+    for (let i = 0; i < DNS_SAMPLES; i++)
+      timings.push(await query(target, timeoutMs))
+    const elapsed = Math.round(median(timings)!)
+
     let status: DnsPingResult['status'] = 'good'
     if (elapsed < 35) status = 'ultra-fast'
     else if (elapsed > 120) status = 'slow'
@@ -76,12 +98,9 @@ async function pingTarget(target: DnsTarget, timeoutMs = 5000): Promise<DnsPingR
       status: 'unreachable',
       timestamp: new Date().toISOString(),
     }
-  } finally {
-    clearTimeout(timer)
   }
 }
 
 export async function runDnsBenchmark(): Promise<DnsPingResult[]> {
-  const results = await Promise.all(DNS_SERVERS.map((server) => pingTarget(server)))
-  return results
+  return Promise.all(DNS_SERVERS.map((server) => pingTarget(server)))
 }

@@ -7,23 +7,60 @@ export type WebRtcResult = {
   statusMessage: string
 }
 
-function isPrivateIp(ip: string): boolean {
-  if (/^(?:f[cd][0-9a-f]{2}:|fe[89ab][0-9a-f]:|127\.)/i.test(ip)) return true
-  if (ip.startsWith('10.') || ip.startsWith('192.168.')) return true
-  if (ip.startsWith('172.')) {
-    const parts = ip.split('.')
-    if (parts.length >= 2) {
-      const secondPart = parseInt(parts[1], 10)
-      if (secondPart >= 16 && secondPart <= 31) return true
-    }
+export function isPrivateIp(ip: string): boolean {
+  const v6 = ip.toLowerCase()
+  if (v6.includes(':')) {
+    return (
+      v6 === '::1' ||
+      /^f[cd][0-9a-f]{2}:/.test(v6) || // unique local fc00::/7
+      /^fe[89ab][0-9a-f]:/.test(v6) // link-local fe80::/10
+    )
   }
-  if (ip.toLowerCase().startsWith('fe80:')) return true
-  if (ip === '127.0.0.1' || ip === '::1') return true
-  return false
+  const [a, b] = ip.split('.').map((n) => parseInt(n, 10))
+  return (
+    a === 10 ||
+    a === 127 ||
+    (a === 192 && b === 168) ||
+    (a === 172 && b >= 16 && b <= 31) ||
+    (a === 169 && b === 254) || // link-local
+    (a === 100 && b >= 64 && b <= 127) // carrier-grade NAT, Tailscale
+  )
+}
+
+/** First four hextets of an IPv6 address (the /64 network). */
+function prefix64(ip: string) {
+  const [head, tail = ''] = ip.toLowerCase().split('::')
+  const left = head ? head.split(':') : []
+  const right = tail ? tail.split(':') : []
+  const parts = ip.includes('::')
+    ? [...left, ...Array(8 - left.length - right.length).fill('0'), ...right]
+    : left
+  return parts
+    .slice(0, 4)
+    .map((p) => p.replace(/^0+(?=.)/, ''))
+    .join(':')
+}
+
+/**
+ * Public addresses that WebRTC exposed but websites did not see over HTTP.
+ * This is the classic VPN leak. IPv6 is compared by /64 network because
+ * browsers may expose a different temporary address from the same network.
+ */
+export function unexpectedPublicIps(
+  publicIps: string[],
+  seen: (string | null | undefined)[],
+): string[] {
+  const known = seen.filter((ip): ip is string => Boolean(ip))
+  if (!known.length) return []
+  return publicIps.filter((ip) =>
+    ip.includes(':')
+      ? !known.some((k) => k.includes(':') && prefix64(k) === prefix64(ip))
+      : !known.includes(ip),
+  )
 }
 
 export async function checkWebRtcLeaks(
-  timeoutMs = 4000,
+  timeoutMs = 6000,
 ): Promise<WebRtcResult> {
   const windowObj = typeof window !== 'undefined' ? window : null
   if (!windowObj) {
@@ -62,6 +99,7 @@ export async function checkWebRtcLeaks(
     let candidateCount = 0
 
     let pc: RTCPeerConnection | null = null
+    let settled = false
 
     const timer = setTimeout(() => {
       cleanup()
@@ -80,6 +118,8 @@ export async function checkWebRtcLeaks(
     }
 
     function finish() {
+      if (settled) return
+      settled = true
       clearTimeout(timer)
       const localIps = Array.from(localIpsSet)
       const publicIps = Array.from(publicIpsSet)
@@ -114,7 +154,12 @@ export async function checkWebRtcLeaks(
       pc.createDataChannel('myip-pro-leak-test')
 
       pc.onicecandidate = (event) => {
-        if (!event.candidate) return
+        // A null candidate means gathering is complete.
+        if (!event.candidate) {
+          cleanup()
+          finish()
+          return
+        }
         candidateCount++
 
         const fields = event.candidate.candidate.split(/\s+/)

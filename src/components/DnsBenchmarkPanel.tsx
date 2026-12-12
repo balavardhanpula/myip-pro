@@ -34,7 +34,7 @@ export function DnsBenchmarkPanel() {
               Encrypted DNS Resolver Benchmark
             </h3>
             <p className="text-xs text-mute">
-              Browser round-trip time for live DNS-over-HTTPS lookups
+              Median of 4 warm DNS-over-HTTPS lookups from your browser
             </p>
           </div>
         </div>
@@ -122,9 +122,9 @@ export function DnsBenchmarkPanel() {
       </div>
 
       <p className="mt-4 border-t border-line pt-4 text-[11px] leading-relaxed text-mute">
-        This measures each provider&apos;s HTTPS DNS API from your browser, including connection and
-        TLS overhead. It does not test your operating system&apos;s configured DNS resolver or ICMP
-        ping.
+        This measures each provider&apos;s HTTPS DNS API from your browser. One untimed lookup
+        opens the connection first, so the result is the median of 4 lookups without connection
+        setup. It does not test your operating system&apos;s configured DNS resolver or ICMP ping.
       </p>
     </div>
   )

@@ -19,7 +19,7 @@ import {
   Globe2,
   ChevronRight,
 } from 'lucide-react'
-import { Speed, Plot } from './components/Speed'
+import { Speed, Plot, type Phase } from './components/Speed'
 import { Reports, History, useHistory } from './components/Reports'
 import { stats, type Metrics } from './lib/metrics'
 const tabs = [
@@ -76,8 +76,13 @@ export default function App() {
       return false
     }
   })
+  // `metrics` is the speed test shown on the Speed tab, possibly in progress.
+  // `lastRun` is the latest completed test, the only one exported or saved.
   const [metrics, setMetrics] = useState<Metrics>({ samples: [] })
+  const [lastRun, setLastRun] = useState<Metrics | null>(null)
+  const [speedPhase, setSpeedPhase] = useState<Phase>('ready')
   const guard = useRef(false)
+  const toastTimer = useRef<number | undefined>(undefined)
 
   const initialWebRtcScanStarted = useRef(false)
   const device = getDeviceInfo()
@@ -99,18 +104,10 @@ export default function App() {
     guard.current = true
     setLoading(true)
     setInfo(null)
-    setMetrics({ samples: [] })
     setError(null)
     try {
       const result = await fetchNetworkInfo(getDeviceInfo())
       setInfo(result)
-      setMetrics((old) =>
-        old.samples.length
-          ? old
-          : {
-              samples: result.latencyMs == null ? [] : [result.latencyMs],
-            },
-      )
     } catch (err) {
       const message =
         err instanceof NetworkFetchError
@@ -141,7 +138,8 @@ export default function App() {
   const showToast = useCallback((msg = 'Copied to clipboard') => {
     setToastMessage(msg)
     setToastVisible(true)
-    window.setTimeout(() => setToastVisible(false), 1800)
+    window.clearTimeout(toastTimer.current)
+    toastTimer.current = window.setTimeout(() => setToastVisible(false), 1800)
   }, [])
 
   const scanWebRtc = useCallback(
@@ -171,6 +169,7 @@ export default function App() {
         target &&
         (target.tagName === 'INPUT' ||
           target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
           target.isContentEditable),
       )
       const hasSelection = Boolean(window.getSelection()?.toString())
@@ -203,7 +202,11 @@ export default function App() {
   const location = [info?.city, info?.region, info?.country]
     .filter(Boolean)
     .join(', ')
-  const { latency, jitter } = stats(metrics.samples)
+  // Overview and reports use the last completed test, else the quick check.
+  const quick: Metrics = { samples: info?.latencySamples ?? [] }
+  const reportMetrics = lastRun ?? quick
+  const { latency, jitter } = stats(reportMetrics.samples)
+  const speedRunning = ['ping', 'down', 'up'].includes(speedPhase)
   const toggle = () => setTheme(theme === 'dark' ? 'light' : 'dark')
   const coords =
     info?.latitude != null && info.longitude != null
@@ -265,6 +268,16 @@ export default function App() {
           {hidden ? 'Reveal' : 'Hide'}
           <span> details</span>
         </button>
+        {speedRunning && activeTab !== 'speed' && (
+          <button
+            className="btn runPill"
+            onClick={() => setActiveTab('speed')}
+            title="Return to the running speed test"
+          >
+            <i className="signalDot" aria-hidden="true" />
+            Speed test running
+          </button>
+        )}
         <button className="btn" onClick={toggle} title="Switch theme">
           {theme === 'dark' ? <Sun /> : <Moon />}
         </button>
@@ -279,7 +292,7 @@ export default function App() {
         }}
         onCopyIp={copy}
       />
-      <main key={activeTab} className="view">
+      <main className="stack">
         {error && (
           <div className="notice" role="alert">
             {error}
@@ -288,219 +301,261 @@ export default function App() {
             </button>
           </div>
         )}
-        {activeTab === 'overview' && (
-          <>
-            <section className="hero">
-              <div className="identity">
-                <div className="eyebrow">
-                  <span className={'pulse ' + (!address ? 'waiting' : '')} />
-                  {loading
-                    ? 'Checking connection'
-                    : address
-                      ? 'Public ' + (info?.ipv4 ? 'IPv4' : 'IPv6') + ' address'
-                      : 'Address unavailable'}
-                </div>
-                <h1
-                  className={
-                    loading ? 'skeleton' : !info?.ipv4 && !hidden ? 'v6' : ''
-                  }
-                >
-                  {loading ? ' ' : hidden ? '•••.•••.•••.•••' : address || '—'}
-                </h1>
-                <div className="ip6">
-                  {info?.ipv4 || !address ? 'IPv6' : 'IPv4'}{' '}
-                  <code>
-                    {hidden
-                      ? 'Hidden'
-                      : loading
-                        ? 'Checking…'
-                        : info?.ipv4 && info.ipv6
-                          ? info.ipv6
-                          : 'Not detected'}
-                  </code>
-                </div>
-                <div className="actions">
-                  <button
-                    className="btn primary"
-                    disabled={!address || hidden}
-                    onClick={copy}
-                  >
-                    <Copy />
-                    Copy IP
-                  </button>
-                  <button className="btn" disabled={loading} onClick={load}>
-                    <RefreshCw className={loading ? 'animate-spin' : ''} />
-                    Refresh
-                  </button>
-                </div>
-                <div className="place">
-                  <MapPin />
-                  <div>
-                    <strong>
-                      {hidden
-                        ? 'Location hidden'
-                        : location ||
-                          (loading ? 'Locating…' : 'Location unavailable')}
-                    </strong>
-                    <small>Approximate IP location</small>
-                  </div>
-                  {!hidden && coords && (
-                    <a
-                      title="View on OpenStreetMap"
-                      target="_blank"
-                      rel="noreferrer"
-                      href={
-                        'https://www.openstreetmap.org/?mlat=' +
-                        info?.latitude +
-                        '&mlon=' +
-                        info?.longitude
-                      }
-                    >
-                      <ArrowUpRight />
-                    </a>
-                  )}
-                </div>
-              </div>
-              <div className="map">
-                <GlobeComponent
-                  key={String(hidden) + info?.fetchedAt}
-                  latitude={hidden ? null : (info?.latitude ?? null)}
-                  longitude={hidden ? null : (info?.longitude ?? null)}
-                />
-                <small>Drag to rotate · Double-click to reset</small>
-              </div>
-            </section>
-            <div className="cards">
-              <section className="card">
-                <h2>
-                  <Network />
-                  Network
-                </h2>
-                {details([
-                  ['Provider', info?.isp],
-                  ['Organization', info?.org],
-                  ['ASN', info?.asn],
-                  ['Timezone', info?.timezone],
-                  [
-                    'Proxy / hosting',
-                    info?.isProxyOrHosting == null
-                      ? 'Unknown'
-                      : info.isProxyOrHosting
-                        ? 'Flagged'
-                        : 'Not flagged',
-                  ],
-                ])}
-                {!hidden && coords && (
-                  <button
-                    className="link"
-                    onClick={() =>
-                      navigator.clipboard.writeText(coords).then(
-                        () => showToast('Coordinates copied'),
-                        () => showToast('Copy unavailable'),
-                      )
-                    }
-                  >
-                    Copy coordinates <Copy />
-                  </button>
-                )}
-              </section>
-              <section className="card">
-                <h2>
-                  <Activity />
-                  Performance
-                </h2>
-                <div className="numbers">
-                  {[latency, jitter].map((n, i) => (
-                    <div key={i}>
-                      {i ? 'Jitter' : 'Latency'}
-                      <strong>
-                        {n ?? '—'} <small>ms</small>
-                      </strong>
-                    </div>
-                  ))}
-                </div>
-                {metrics.samples.length > 1 ? (
-                  <Plot values={metrics.samples} />
-                ) : (
-                  <p>
-                    Run a test to chart response times and measure download and
-                    upload speeds.
-                  </p>
-                )}
-                <button className="link" onClick={() => setActiveTab('speed')}>
-                  Open speed test <ChevronRight />
-                </button>
-              </section>
-              <section className="card">
-                <h2>
-                  <Monitor />
-                  Device
-                </h2>
-                {details([
-                  ['Browser', device.browser],
-                  ['System', device.os],
-                  ['Display', device.screen],
-                  ['Language', device.language],
-                  ['Touch', device.touchSupport ? 'Supported' : 'Not detected'],
-                ])}
-                {!hidden && (
-                  <details>
-                    <summary>More details</summary>
-                    {details([
-                      [
-                        'CPU threads',
-                        String(device.hardwareConcurrency ?? 'Unknown'),
-                      ],
-                      ['Memory', device.deviceMemory],
-                      ['Platform', device.platform],
-                      ['User agent', device.userAgent],
-                    ])}
-                  </details>
-                )}
-              </section>
-            </div>
-            {info && (
-              <Reports
-                info={{ ...info, webrtc }}
-                metrics={metrics}
-                hidden={hidden}
-                notify={showToast}
-              />
-            )}
-          </>
-        )}
-        {activeTab === 'speed' && (
+        {/* Kept mounted so a running test survives tab changes. */}
+        <div className="view" hidden={activeTab !== 'speed'}>
           <Speed
             previous={history.items?.find(
               (row) =>
                 row.testMode === metrics.mode &&
                 row.runId !== metrics.runId &&
-                row.downloadMbps != null,
+                row.downloadMbps != null &&
+                !row.partial,
             )}
             data={metrics}
             set={setMetrics}
-            done={(m) => history.record(m)}
+            done={(m) => {
+              setLastRun(m)
+              history.record(m)
+            }}
+            onPhase={setSpeedPhase}
           />
-        )}
-        {activeTab === 'history' && (
-          <History
-            history={history}
-            hidden={hidden}
-            info={info}
-            metrics={metrics}
-          />
-        )}
-        {activeTab === 'dns' && <DnsBenchmarkPanel />}
-        {activeTab === 'cli' && (
-          <CliExportPanel onCopied={() => showToast('Command copied')} />
-        )}
-        {activeTab === 'webrtc' && (
-          <WebRtcPanel
-            hidden={hidden}
-            webrtc={webrtc}
-            loading={webrtcScanning}
-            onRecheck={() => scanWebRtc()}
-          />
+        </div>
+        {activeTab !== 'speed' && (
+          <div key={activeTab} className="view">
+            {activeTab === 'overview' && (
+              <>
+                <section className="hero">
+                  <div className="identity">
+                    <div className="eyebrow">
+                      <span
+                        className={'pulse ' + (!address ? 'waiting' : '')}
+                      />
+                      {loading
+                        ? 'Checking connection'
+                        : address
+                          ? 'Public ' +
+                            (info?.ipv4 ? 'IPv4' : 'IPv6') +
+                            ' address'
+                          : 'Address unavailable'}
+                    </div>
+                    <h1
+                      className={
+                        loading
+                          ? 'skeleton'
+                          : !info?.ipv4 && !hidden
+                            ? 'v6'
+                            : ''
+                      }
+                    >
+                      {loading
+                        ? ' '
+                        : hidden
+                          ? '•••.•••.•••.•••'
+                          : address || '—'}
+                    </h1>
+                    <div className="ip6">
+                      {info?.ipv4 || !address ? 'IPv6' : 'IPv4'}{' '}
+                      <code>
+                        {hidden
+                          ? 'Hidden'
+                          : loading
+                            ? 'Checking…'
+                            : info?.ipv4 && info.ipv6
+                              ? info.ipv6
+                              : 'Not detected'}
+                      </code>
+                    </div>
+                    <div className="actions">
+                      <button
+                        className="btn primary"
+                        disabled={!address || hidden}
+                        onClick={copy}
+                      >
+                        <Copy />
+                        Copy IP
+                      </button>
+                      <button className="btn" disabled={loading} onClick={load}>
+                        <RefreshCw className={loading ? 'animate-spin' : ''} />
+                        Refresh
+                      </button>
+                    </div>
+                    <div className="place">
+                      <MapPin />
+                      <div>
+                        <strong>
+                          {hidden
+                            ? 'Location hidden'
+                            : location ||
+                              (loading ? 'Locating…' : 'Location unavailable')}
+                        </strong>
+                        <small>
+                          {info?.geoError && !hidden
+                            ? info.geoError
+                            : 'Approximate IP location'}
+                        </small>
+                      </div>
+                      {!hidden && coords && (
+                        <a
+                          title="View on OpenStreetMap"
+                          target="_blank"
+                          rel="noreferrer"
+                          href={
+                            'https://www.openstreetmap.org/?mlat=' +
+                            info?.latitude +
+                            '&mlon=' +
+                            info?.longitude
+                          }
+                        >
+                          <ArrowUpRight />
+                        </a>
+                      )}
+                    </div>
+                  </div>
+                  <div className="map">
+                    <GlobeComponent
+                      key={String(hidden) + info?.fetchedAt}
+                      latitude={hidden ? null : (info?.latitude ?? null)}
+                      longitude={hidden ? null : (info?.longitude ?? null)}
+                    />
+                    <small>Drag to rotate · Double-click to reset</small>
+                  </div>
+                </section>
+                <div className="cards">
+                  <section className="card">
+                    <h2>
+                      <Network />
+                      Network
+                    </h2>
+                    {details([
+                      ['Provider', info?.isp],
+                      ['Organization', info?.org],
+                      ['ASN', info?.asn],
+                      ['Timezone', info?.timezone],
+                      [
+                        'Proxy / hosting',
+                        info?.isProxyOrHosting == null
+                          ? 'Unknown'
+                          : info.isProxyOrHosting
+                            ? 'Flagged'
+                            : 'Not flagged',
+                      ],
+                    ])}
+                    {!hidden && coords && (
+                      <button
+                        className="link"
+                        onClick={() =>
+                          navigator.clipboard.writeText(coords).then(
+                            () => showToast('Coordinates copied'),
+                            () => showToast('Copy unavailable'),
+                          )
+                        }
+                      >
+                        Copy coordinates <Copy />
+                      </button>
+                    )}
+                  </section>
+                  <section className="card">
+                    <h2>
+                      <Activity />
+                      Performance
+                    </h2>
+                    <div className="numbers">
+                      {[latency, jitter].map((n, i) => (
+                        <div key={i}>
+                          {i ? 'Jitter' : 'Latency'}
+                          <strong>
+                            {n ?? '—'} {n != null && <small>ms</small>}
+                          </strong>
+                        </div>
+                      ))}
+                    </div>
+                    {reportMetrics.samples.length > 1 ? (
+                      <>
+                        <Plot values={reportMetrics.samples} />
+                        <small className="caption">
+                          {lastRun
+                            ? 'From your last speed test'
+                            : 'Quick check · ' +
+                              reportMetrics.samples.length +
+                              ' warm round trips to Cloudflare'}
+                        </small>
+                      </>
+                    ) : (
+                      <p>
+                        Run a test to chart response times and measure download
+                        and upload speeds.
+                      </p>
+                    )}
+                    <button
+                      className="link"
+                      onClick={() => setActiveTab('speed')}
+                    >
+                      Open speed test <ChevronRight />
+                    </button>
+                  </section>
+                  <section className="card">
+                    <h2>
+                      <Monitor />
+                      Device
+                    </h2>
+                    {details([
+                      ['Browser', device.browser],
+                      ['System', device.os],
+                      ['Display', device.screen],
+                      ['Language', device.language],
+                      [
+                        'Touch',
+                        device.touchSupport ? 'Supported' : 'Not detected',
+                      ],
+                    ])}
+                    {!hidden && (
+                      <details>
+                        <summary>More details</summary>
+                        {details([
+                          [
+                            'CPU threads',
+                            String(device.hardwareConcurrency ?? 'Unknown'),
+                          ],
+                          ['Memory', device.deviceMemory],
+                          ['Platform', device.platform],
+                          ['User agent', device.userAgent],
+                        ])}
+                      </details>
+                    )}
+                  </section>
+                </div>
+                {info && (
+                  <Reports
+                    info={{ ...info, webrtc }}
+                    metrics={reportMetrics}
+                    hidden={hidden}
+                    notify={showToast}
+                  />
+                )}
+              </>
+            )}
+            {activeTab === 'history' && (
+              <History
+                history={history}
+                hidden={hidden}
+                info={info}
+                metrics={reportMetrics}
+              />
+            )}
+            {activeTab === 'dns' && <DnsBenchmarkPanel />}
+            {activeTab === 'cli' && (
+              <CliExportPanel onCopied={() => showToast('Command copied')} />
+            )}
+            {activeTab === 'webrtc' && (
+              <WebRtcPanel
+                hidden={hidden}
+                webrtc={webrtc}
+                loading={webrtcScanning}
+                onRecheck={() => scanWebRtc()}
+                seen={[info?.ipv4, info?.ipv6]}
+              />
+            )}
+          </div>
         )}
       </main>
       <footer>

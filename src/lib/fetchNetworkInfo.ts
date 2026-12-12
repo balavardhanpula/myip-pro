@@ -1,4 +1,5 @@
 import type { WebRtcResult } from './webrtcLeak'
+import { median, timeoutSignal, warmLatency } from './metrics.ts'
 
 export type DeviceInfo = {
   userAgent: string
@@ -28,7 +29,11 @@ export type NetworkInfo = {
   timezone: string | null
   latitude: number | null
   longitude: number | null
+  /** Median of a few warm round trips to Cloudflare. */
   latencyMs: number | null
+  latencySamples?: number[]
+  /** Why the location lookup failed, when it did. */
+  geoError?: string | null
   fetchedAt: string
   device: DeviceInfo
   webrtc?: WebRtcResult | null
@@ -81,36 +86,40 @@ function isIPv4(ip: string): boolean {
   return /^\d{1,3}(\.\d{1,3}){3}$/.test(ip)
 }
 
-async function fetchIpv4(): Promise<string> {
+type Ipv4Lookup = { ip: string; geo?: IpWhoResponse }
+
+async function fetchIpv4(): Promise<Ipv4Lookup> {
   // Provider 1: ipify
   try {
     const data = await fetchWithTimeout<{ ip: string }>(
       'https://api.ipify.org?format=json',
       3500,
     )
-    if (data.ip && isIPv4(data.ip)) return data.ip
+    if (data.ip && isIPv4(data.ip)) return { ip: data.ip }
   } catch {
-    /* try next */
+    /* try the fallbacks */
   }
 
-  // Provider 2: ipwho.is direct
+  // Fallbacks in parallel. ipwho.is also returns location, reused below.
   try {
-    const data = await fetchWithTimeout<{ ip: string }>(
-      'https://ipwho.is/',
-      4000,
-    )
-    if (data.ip && isIPv4(data.ip)) return data.ip
+    return await Promise.any([
+      fetchWithTimeout<IpWhoResponse>('https://ipwho.is/', 4000).then(
+        (data) => {
+          if (data.ip && isIPv4(data.ip)) return { ip: data.ip, geo: data }
+          throw Error('No IPv4')
+        },
+      ),
+      fetchWithTimeout<{ ip: string }>(
+        'https://api64.ipify.org?format=json',
+        4000,
+      ).then((data) => {
+        if (data.ip && isIPv4(data.ip)) return { ip: data.ip }
+        throw Error('No IPv4')
+      }),
+    ])
   } catch {
-    /* try next */
+    throw new NetworkFetchError('Could not detect your public IPv4 address.')
   }
-
-  // Provider 3: api64 ipify
-  const fallback = await fetchWithTimeout<{ ip: string }>(
-    'https://api64.ipify.org?format=json',
-  )
-  if (fallback.ip && isIPv4(fallback.ip)) return fallback.ip
-
-  throw new NetworkFetchError('Could not detect your public IPv4 address.')
 }
 
 async function fetchIpv6(): Promise<string | null> {
@@ -146,69 +155,68 @@ type IpWhoResponse = {
   security?: { proxy?: boolean; hosting?: boolean; tor?: boolean }
 }
 
-async function fetchGeo(ip: string): Promise<Partial<NetworkInfo>> {
-  try {
-    const data = await fetchWithTimeout<IpWhoResponse>(
-      `https://ipwho.is/${encodeURIComponent(ip)}`,
-    )
-    if (data.success === false) {
-      return {}
-    }
+type Geo = Partial<NetworkInfo> & { geoError?: string | null }
 
-    const asnVal = data.connection?.asn ?? data.asn ?? null
-    const formattedAsn = asnVal
-      ? String(asnVal).startsWith('AS')
-        ? String(asnVal)
-        : `AS${asnVal}`
-      : null
-    const hasSecurityData = data.security != null
-    const isProxyOrHosting = hasSecurityData
-      ? Boolean(
-          data.security?.proxy || data.security?.hosting || data.security?.tor,
-        )
-      : null
-
+function parseGeo(data: IpWhoResponse): Geo {
+  if (data.success === false) {
     return {
-      city: data.city ?? null,
-      region: data.region ?? null,
-      country: data.country ?? null,
-      countryCode: data.country_code ?? null,
-      flag: data.flag?.emoji ?? null,
-      isp: data.connection?.isp ?? data.isp ?? null,
-      org: data.connection?.org ?? data.org ?? null,
-      asn: formattedAsn,
-      timezone: data.timezone?.id ?? null,
-      latitude: data.latitude ?? null,
-      longitude: data.longitude ?? null,
-      isProxyOrHosting,
+      geoError: data.message
+        ? 'Location lookup failed: ' + data.message
+        : 'Location lookup failed',
     }
-  } catch {
-    return {}
+  }
+
+  const asnVal = data.connection?.asn ?? data.asn ?? null
+  const formattedAsn = asnVal
+    ? String(asnVal).startsWith('AS')
+      ? String(asnVal)
+      : `AS${asnVal}`
+    : null
+  const hasSecurityData = data.security != null
+  const isProxyOrHosting = hasSecurityData
+    ? Boolean(
+        data.security?.proxy || data.security?.hosting || data.security?.tor,
+      )
+    : null
+
+  return {
+    city: data.city ?? null,
+    region: data.region ?? null,
+    country: data.country ?? null,
+    countryCode: data.country_code ?? null,
+    flag: data.flag?.emoji ?? null,
+    isp: data.connection?.isp ?? data.isp ?? null,
+    org: data.connection?.org ?? data.org ?? null,
+    asn: formattedAsn,
+    timezone: data.timezone?.id ?? null,
+    latitude: data.latitude ?? null,
+    longitude: data.longitude ?? null,
+    isProxyOrHosting,
   }
 }
 
-async function measureLatency(): Promise<number | null> {
+async function fetchGeo(ip: string): Promise<Geo> {
   try {
-    const start = performance.now()
-    const controller = new AbortController()
-    const timer = setTimeout(() => controller.abort(), TIMEOUT_MS)
-    try {
-      const response = await fetch(
-        'https://speed.cloudflare.com/__down?bytes=0',
-        {
-          method: 'GET',
-          cache: 'no-store',
-          signal: controller.signal,
-        },
-      )
-      if (!response.ok) return null
-      await response.arrayBuffer()
-      return Math.round(performance.now() - start)
-    } finally {
-      clearTimeout(timer)
+    return parseGeo(
+      await fetchWithTimeout<IpWhoResponse>(
+        `https://ipwho.is/${encodeURIComponent(ip)}`,
+      ),
+    )
+  } catch (error) {
+    return {
+      geoError:
+        error instanceof NetworkFetchError
+          ? 'Location lookup timed out'
+          : 'Location service unavailable',
     }
+  }
+}
+
+async function quickLatency(): Promise<number[]> {
+  try {
+    return await warmLatency(5, timeoutSignal(TIMEOUT_MS))
   } catch {
-    return null
+    return []
   }
 }
 
@@ -216,18 +224,25 @@ export async function fetchNetworkInfo(
   device: DeviceInfo,
 ): Promise<NetworkInfo> {
   try {
-    const [ipv4, ipv6, latencyMs] = await Promise.all([
+    const [v4, ipv6] = await Promise.all([
       fetchIpv4().catch(() => null),
       fetchIpv6(),
-      measureLatency(),
     ])
+    const ipv4 = v4?.ip ?? null
 
     const address = ipv4 ?? ipv6
     if (!address)
       throw new NetworkFetchError(
-        'Could not reach the IP lookup services. Check your connection and retry.',
+        typeof navigator !== 'undefined' && navigator.onLine === false
+          ? 'You appear to be offline. Reconnect and retry.'
+          : 'Could not reach the IP lookup services. Check your connection and retry.',
       )
-    const geo = await fetchGeo(address)
+    // Latency is measured after the address lookups so it does not compete
+    // with them, and in parallel with the location lookup.
+    const [geo, latencySamples] = await Promise.all([
+      v4?.geo && address === ipv4 ? parseGeo(v4.geo) : fetchGeo(address),
+      quickLatency(),
+    ])
 
     return {
       ipv4,
@@ -240,10 +255,12 @@ export async function fetchNetworkInfo(
       isp: geo.isp ?? null,
       org: geo.org ?? null,
       asn: geo.asn ?? null,
-      timezone: geo.timezone ?? device.timezone,
+      timezone: geo.timezone ?? null,
       latitude: geo.latitude ?? null,
       longitude: geo.longitude ?? null,
-      latencyMs,
+      latencyMs: median(latencySamples),
+      latencySamples,
+      geoError: geo.geoError ?? null,
       fetchedAt: new Date().toISOString(),
       device,
       webrtc: null,

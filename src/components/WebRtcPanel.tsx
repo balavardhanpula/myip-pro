@@ -8,27 +8,34 @@ import {
   Router,
   Workflow,
 } from 'lucide-react'
-import type { WebRtcResult } from '../lib/webrtcLeak'
+import { unexpectedPublicIps, type WebRtcResult } from '../lib/webrtcLeak'
 export function WebRtcPanel({
   webrtc,
   loading,
   onRecheck,
   hidden,
+  seen,
 }: {
   webrtc: WebRtcResult | null
   loading: boolean
   onRecheck: () => void
   hidden: boolean
+  /** Addresses websites see over HTTP, or empty while the lookup is pending. */
+  seen: (string | null | undefined)[]
 }) {
+  const unexpected = webrtc ? unexpectedPublicIps(webrtc.publicIps, seen) : []
+  const compared = seen.some(Boolean)
   const state = loading
     ? 'scanning'
     : !webrtc?.supported
       ? 'unsupported'
       : !webrtc.candidatesCount
         ? 'unknown'
-        : webrtc.localIps.length
-          ? 'warning'
-          : 'clear'
+        : unexpected.length
+          ? 'exposed'
+          : webrtc.localIps.length
+            ? 'warning'
+            : 'clear'
   const [title, description, Icon] = {
     scanning: [
       'Checking your browser',
@@ -45,19 +52,29 @@ export function WebRtcPanel({
       'The browser returned no connection candidates. This check is inconclusive.',
       ShieldQuestion,
     ],
+    exposed: [
+      'Different public address visible',
+      "WebRTC revealed a public address that websites did not see. If you use a VPN or proxy, it may not cover WebRTC traffic. Disable WebRTC or enable your VPN's leak protection.",
+      ShieldAlert,
+    ],
     warning: [
       'Local address visible',
       'A peer connection revealed a local network address. Review browser privacy settings if you prefer to keep it hidden.',
       ShieldAlert,
     ],
     clear: [
-      'No local IP detected',
-      'This check found no local IP address in the connection details returned by your browser.',
+      'No leak detected',
+      compared
+        ? 'WebRTC exposed no local address and no public address other than the one websites already see.'
+        : 'This check found no local IP address. Public addresses are compared once the IP lookup finishes.',
       ShieldCheck,
     ],
   }[state] as [string, string, typeof ShieldCheck]
   return (
-    <section className="instrument privacy" data-state={state}>
+    <section
+      className="instrument privacy"
+      data-state={state === 'exposed' ? 'warning' : state}
+    >
       <div className="dialArea">
         <div className="orb">
           <Icon />
@@ -93,7 +110,13 @@ export function WebRtcPanel({
                       ? values.length
                         ? hidden
                           ? 'Hidden'
-                          : values.join(' · ')
+                          : values
+                              .map((ip) =>
+                                unexpected.includes(ip)
+                                  ? ip + ' (not seen by websites)'
+                                  : ip,
+                              )
+                              .join(' · ')
                         : 'None detected'
                       : webrtc.candidatesCount}
               </small>
@@ -108,8 +131,11 @@ export function WebRtcPanel({
         <details>
           <summary>What does this result mean?</summary>
           <p>
-            Public addresses can appear during normal connections. Local
-            addresses identify devices within a network. Browsers can also
+            Public addresses can appear during normal connections. They are a
+            concern when they differ from the address websites see, which can
+            mean a VPN or proxy does not cover WebRTC. IPv6 addresses are
+            compared by network, since browsers rotate temporary addresses.
+            Local addresses identify devices within a network. Browsers can also
             substitute temporary hostnames. This test cannot confirm VPN
             coverage or anonymity.
           </p>

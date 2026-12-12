@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Download, Share2, Clock3, Trash2 } from 'lucide-react'
 import { safeReport, type Metrics } from '../lib/metrics'
 import type { NetworkInfo } from '../lib/fetchNetworkInfo'
@@ -9,10 +9,17 @@ type Entry = ReturnType<typeof safeReport> & {
   ip: string
   provider: string
 }
+function valid(entry: unknown): entry is Entry {
+  return (
+    entry != null &&
+    typeof entry === 'object' &&
+    typeof (entry as Entry).time === 'string'
+  )
+}
 function read(): Entry[] | null {
   try {
     const data = JSON.parse(localStorage.getItem(key) ?? 'null')
-    return Array.isArray(data) ? data : null
+    return Array.isArray(data) ? data.filter(valid) : null
   } catch {
     return null
   }
@@ -22,30 +29,62 @@ export function useHistory(
   notify: (s: string) => void,
 ) {
   const [items, update] = useState(read)
-  function save(list: Entry[] | null) {
+  // Latest values for callbacks captured earlier, such as a running test's.
+  const latest = useRef({ info, notify })
+  useEffect(() => {
+    latest.current = { info, notify }
+  })
+  // Another tab may turn history on or off, or add entries.
+  useEffect(() => {
+    function sync(event: StorageEvent) {
+      if (event.key === key || event.key === null) update(read())
+    }
+    window.addEventListener('storage', sync)
+    return () => window.removeEventListener('storage', sync)
+  }, [])
+  const save = useCallback((list: Entry[] | null) => {
     try {
       if (list) localStorage.setItem(key, JSON.stringify(list))
       else localStorage.removeItem(key)
       update(list)
     } catch {
-      notify('Browser storage unavailable')
+      latest.current.notify('Browser storage unavailable')
     }
-  }
-  function record(m: Metrics, enable = false) {
-    if (!info || (!items && !enable)) return
-    const row = {
-      runId: m.runId,
-      ip: info.ipv4 ?? info.ipv6 ?? '',
-      provider: info.isp ?? '—',
-      time: new Date().toISOString(),
-      ...safeReport(m),
-    }
-    save([row, ...(items ?? [])].slice(0, 20))
-  }
+  }, [])
+  const record = useCallback(
+    (m: Metrics, enable = false) => {
+      // Always start from storage, never from a possibly stale copy.
+      const current = read()
+      if (!current && !enable) {
+        update(null)
+        return
+      }
+      const { info } = latest.current
+      const row: Entry = {
+        runId: m.runId,
+        ip: info?.ipv4 ?? info?.ipv6 ?? '',
+        provider: info?.isp ?? '—',
+        time: new Date().toISOString(),
+        ...safeReport(m),
+      }
+      const rest = (current ?? []).filter(
+        (r) => !m.runId || r.runId !== m.runId,
+      )
+      save([row, ...rest].slice(0, 20))
+    },
+    [save],
+  )
+  // Record a lookup only when the address or provider changed, so page loads
+  // do not push completed tests out of the 20-entry limit.
   useEffect(() => {
-    if (info)
-      record({ samples: info.latencyMs == null ? [] : [info.latencyMs] })
-  }, [info])
+    if (!info) return
+    const current = read()
+    if (!current) return
+    const ip = info.ipv4 ?? info.ipv6 ?? ''
+    const last = current[0]
+    if (last && last.ip === ip && last.provider === (info.isp ?? '—')) return
+    record({ samples: info.latencySamples ?? [] })
+  }, [info, record])
   return { items, save, record }
 }
 export function History({
@@ -70,8 +109,9 @@ export function History({
       </h2>
       <p>
         Opt in to save your public IP, provider, timestamps and measurements in
-        this browser. Keeps the latest 20 lookups and completed tests. Turning
-        it off deletes the history.
+        this browser. Keeps the latest 20 entries: completed tests, plus a
+        lookup whenever your address or provider changes. Turning it off deletes
+        the history.
       </p>
       {hidden ? (
         <p>Reveal private details to manage history.</p>
@@ -90,8 +130,8 @@ export function History({
           </button>
           {items.length < 2 ? (
             <p>
-              Refresh the lookup or complete a speed test to compare two
-              sessions.
+              Complete a speed test to compare two sessions. A new entry is also
+              added when your address or provider changes.
             </p>
           ) : (
             <div className="compare">
@@ -113,12 +153,13 @@ export function History({
                       ))}
                     </select>
                     <p>
-                      {row.ip}
+                      {row.ip || '—'}
                       <br />
                       {row.provider}
                     </p>
                     <p>
-                      {row.testMode ?? 'Lookup'} · Latency{' '}
+                      {row.testMode ?? 'Lookup'}
+                      {row.partial ? ' (partial)' : ''} · Latency{' '}
                       {row.latencyMs ?? '—'} ms · Jitter {row.jitterMs ?? '—'}{' '}
                       ms
                     </p>
