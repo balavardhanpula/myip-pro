@@ -12,8 +12,11 @@ Small whatismyip-style network tool — public IP, approximate location, ISP, an
 - Copy IP, refresh, download JSON report
 - Network latency check against Cloudflare
 - WebRTC local-address privacy scan
-- DNS-over-HTTPS endpoint benchmark for Cloudflare and Google
-- Keyboard command palette and CLI snippets
+- Speed test with live gauge, loaded latency, bufferbloat grade, activity ratings and a share card
+- DNS-over-HTTPS benchmark for Cloudflare, Google, Quad9 and AdGuard
+- Search and command menu (Ctrl/⌘ K) and CLI snippets
+- PDF and JSON reports, optional local history with comparisons
+- Installable PWA
 - Dark / light theme (persisted in `localStorage`)
 
 No backend, accounts, or ads. Location is approximate and based on your public IP.

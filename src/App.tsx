@@ -1,4 +1,12 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react'
 import {
   Network,
   MapPin,
@@ -18,10 +26,36 @@ import {
   Activity,
   Globe2,
   ChevronRight,
+  AlertTriangle,
+  Timer,
+  FileText,
+  FileJson,
+  ClipboardCopy,
+  ScanLine,
+  Play,
 } from 'lucide-react'
-import { Speed, Plot, type Phase } from './components/Speed'
-import { Reports, History, useHistory } from './components/Reports'
+import { Speed, Plot, type Phase, type SpeedControl } from './components/Speed'
+import { ExportMenu, History, useHistory } from './components/Reports'
 import { stats, type Metrics } from './lib/metrics'
+import { WebRtcPanel } from './components/WebRtcPanel'
+import { DnsBenchmarkPanel } from './components/DnsBenchmarkPanel'
+import { CliExportPanel } from './components/CliExportPanel'
+import { Toast } from './components/Toast'
+import { CommandMenu, type CommandItem } from './components/CommandMenu'
+import {
+  fetchNetworkInfo,
+  NetworkFetchError,
+  type NetworkInfo,
+} from './lib/fetchNetworkInfo'
+import { getDeviceInfo } from './lib/parseUserAgent'
+import { checkWebRtcLeaks, type WebRtcResult } from './lib/webrtcLeak'
+import { shouldHandleCopyShortcut } from './lib/diagnosticStatus'
+import { runDnsBenchmark, type DnsPingResult } from './lib/dnsBenchmark'
+import { downloadJson, downloadPdf, summaryText } from './lib/report'
+
+// The globe and its map data load after the first paint.
+const GlobeComponent = lazy(() => import('./components/Globe'))
+
 const tabs = [
   ['overview', 'Overview', LayoutGrid],
   ['speed', 'Speed test', Gauge],
@@ -31,21 +65,6 @@ const tabs = [
   ['history', 'History', Clock],
 ] as const
 type TabId = (typeof tabs)[number][0]
-import { WebRtcPanel } from './components/WebRtcPanel'
-import { DnsBenchmarkPanel } from './components/DnsBenchmarkPanel'
-import { CliExportPanel } from './components/CliExportPanel'
-import { Toast } from './components/Toast'
-import { CommandMenu } from './components/CommandMenu'
-import { Globe as GlobeComponent } from './components/Globe'
-
-import {
-  fetchNetworkInfo,
-  NetworkFetchError,
-  type NetworkInfo,
-} from './lib/fetchNetworkInfo'
-import { getDeviceInfo } from './lib/parseUserAgent'
-import { checkWebRtcLeaks, type WebRtcResult } from './lib/webrtcLeak'
-import { shouldHandleCopyShortcut } from './lib/diagnosticStatus'
 
 type Theme = 'dark' | 'light'
 
@@ -81,11 +100,15 @@ export default function App() {
   const [metrics, setMetrics] = useState<Metrics>({ samples: [] })
   const [lastRun, setLastRun] = useState<Metrics | null>(null)
   const [speedPhase, setSpeedPhase] = useState<Phase>('ready')
+  const speedControl = useRef<SpeedControl | null>(null)
+  // DNS results live here so they survive tab changes.
+  const [dns, setDns] = useState<DnsPingResult[] | null>(null)
+  const [dnsTesting, setDnsTesting] = useState(false)
   const guard = useRef(false)
   const toastTimer = useRef<number | undefined>(undefined)
 
   const initialWebRtcScanStarted = useRef(false)
-  const device = getDeviceInfo()
+  const device = useMemo(getDeviceInfo, [])
 
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme)
@@ -148,7 +171,7 @@ export default function App() {
       try {
         const webrtcResult = await checkWebRtcLeaks()
         setWebrtc(webrtcResult)
-        if (announce) showToast('WebRTC privacy scan complete')
+        if (announce) showToast('WebRTC privacy check complete')
       } finally {
         setWebrtcScanning(false)
       }
@@ -162,6 +185,30 @@ export default function App() {
     void scanWebRtc(false)
   }, [scanWebRtc])
 
+  const runDns = useCallback(async () => {
+    setDnsTesting(true)
+    try {
+      setDns(await runDnsBenchmark())
+    } finally {
+      setDnsTesting(false)
+    }
+  }, [])
+
+  // The DNS benchmark runs on the first visit to its tab only.
+  useEffect(() => {
+    if (activeTab === 'dns' && !dns && !dnsTesting) void runDns()
+  }, [activeTab, dns, dnsTesting, runDns])
+
+  const copy = useCallback(() => {
+    if (hidden) {
+      showToast('Reveal details first')
+      return
+    }
+    void handleCopyIp().then((ok) =>
+      showToast(ok ? 'IP address copied' : 'Copy unavailable'),
+    )
+  }, [hidden, handleCopyIp, showToast])
+
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
       const target = event.target as HTMLElement | null
@@ -170,7 +217,8 @@ export default function App() {
         (target.tagName === 'INPUT' ||
           target.tagName === 'TEXTAREA' ||
           target.tagName === 'SELECT' ||
-          target.isContentEditable),
+          target.isContentEditable ||
+          target.closest('[role="dialog"]')),
       )
       const hasSelection = Boolean(window.getSelection()?.toString())
       if (
@@ -188,14 +236,19 @@ export default function App() {
       }
 
       event.preventDefault()
-      void handleCopyIp().then((ok) => {
-        if (ok) showToast('IP address copied!')
-      })
+      copy()
     }
 
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [handleCopyIp, showToast])
+  }, [copy])
+
+  // Announce tab changes to screen readers.
+  const [announcement, announce] = useState('')
+  const goTo = useCallback((id: TabId) => {
+    setActiveTab(id)
+    announce(tabs.find(([t]) => t === id)![1] + ' view')
+  }, [])
 
   const history = useHistory(info, showToast)
   const address = info?.ipv4 ?? info?.ipv6
@@ -216,48 +269,208 @@ export default function App() {
     hide(!hidden)
     try {
       localStorage.setItem('myip-hidden', hidden ? '0' : '1')
-    } catch {}
-  }
-  function copy() {
-    if (hidden) {
-      showToast('Reveal details first')
-      return
+    } catch {
+      /* ignore */
     }
-    void handleCopyIp().then((ok) =>
-      showToast(ok ? 'Address copied' : 'Copy unavailable'),
-    )
   }
-  function details(rows: (string | null | undefined)[][]) {
+  function startTest(full: boolean) {
+    goTo('speed')
+    speedControl.current?.run(full)
+  }
+  function details(
+    rows: (string | null | undefined)[][],
+    { privateData = true } = {},
+  ) {
     return (
       <dl>
         {rows.map(([k, v]) => (
           <div key={k}>
             <dt>{k}</dt>
-            <dd>{hidden ? '••••••' : loading ? '…' : v || 'Unavailable'}</dd>
+            <dd>
+              {hidden && privateData ? (
+                '••••••'
+              ) : loading && privateData ? (
+                <span className="skeleton line" aria-label="Loading" />
+              ) : (
+                v || 'Unavailable'
+              )}
+            </dd>
           </div>
         ))}
       </dl>
     )
   }
+
+  const commands: CommandItem[] = [
+    ...tabs.map(
+      ([id, title, Icon]): CommandItem => ({
+        id: 'tab-' + id,
+        label: title,
+        group: 'Go to',
+        icon: Icon,
+        keywords:
+          id === 'webrtc'
+            ? ['webrtc', 'leak', 'vpn']
+            : id === 'cli'
+              ? ['terminal', 'curl', 'cli']
+              : id === 'dns'
+                ? ['resolver', 'benchmark']
+                : undefined,
+        run: () => goTo(id),
+      }),
+    ),
+    {
+      id: 'run-full',
+      label: 'Run full speed test',
+      group: 'Actions',
+      icon: Play,
+      keywords: ['speed', 'bandwidth', 'download', 'upload'],
+      run: () => startTest(true),
+    },
+    {
+      id: 'run-latency',
+      label: 'Run latency test',
+      group: 'Actions',
+      icon: Timer,
+      keywords: ['ping', 'jitter', 'speed'],
+      run: () => startTest(false),
+    },
+    {
+      id: 'copy-ip',
+      label: 'Copy IP address',
+      group: 'Actions',
+      icon: Copy,
+      shortcut: 'C',
+      run: copy,
+    },
+    {
+      id: 'copy-summary',
+      label: 'Copy results summary',
+      group: 'Actions',
+      icon: ClipboardCopy,
+      keywords: ['share', 'clipboard'],
+      run: () =>
+        void navigator.clipboard.writeText(summaryText(reportMetrics)).then(
+          () => showToast('Summary copied'),
+          () => showToast('Copy unavailable'),
+        ),
+    },
+    {
+      id: 'pdf',
+      label: 'Download PDF report',
+      group: 'Actions',
+      icon: FileText,
+      keywords: ['export', 'report'],
+      run: () =>
+        void downloadPdf(info, reportMetrics, hidden).catch(() =>
+          showToast('PDF unavailable. Try JSON instead.'),
+        ),
+    },
+    {
+      id: 'json',
+      label: 'Download JSON report',
+      group: 'Actions',
+      icon: FileJson,
+      keywords: ['export', 'report'],
+      run: () => downloadJson(info, reportMetrics, hidden),
+    },
+    {
+      id: 'webrtc',
+      label: 'Check WebRTC privacy again',
+      group: 'Actions',
+      icon: ScanLine,
+      keywords: ['leak', 'vpn'],
+      run: () => {
+        goTo('webrtc')
+        void scanWebRtc()
+      },
+    },
+    {
+      id: 'dns',
+      label: 'Run DNS benchmark',
+      group: 'Actions',
+      icon: Globe2,
+      run: () => {
+        goTo('dns')
+        void runDns()
+      },
+    },
+    {
+      id: 'refresh',
+      label: 'Refresh network details',
+      group: 'Actions',
+      icon: RefreshCw,
+      keywords: ['reload', 'lookup'],
+      run: () => {
+        goTo('overview')
+        void load()
+      },
+    },
+    {
+      id: 'hide',
+      label: hidden ? 'Reveal details' : 'Hide details',
+      group: 'Preferences',
+      icon: hidden ? Eye : EyeOff,
+      keywords: ['privacy', 'mask', 'screenshot'],
+      run: mask,
+    },
+    {
+      id: 'theme',
+      label:
+        theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme',
+      group: 'Preferences',
+      icon: theme === 'dark' ? Sun : Moon,
+      keywords: ['theme', 'dark', 'light'],
+      run: toggle,
+    },
+    {
+      id: 'history',
+      label: history.items ? 'Manage history' : 'Turn on history',
+      group: 'Preferences',
+      icon: Clock,
+      run: () => {
+        if (!history.items) history.record(reportMetrics, true)
+        goTo('history')
+      },
+    },
+  ]
+
+  const errorNotice = error && (
+    <div className="notice danger" role="alert">
+      <AlertTriangle aria-hidden="true" />
+      <span>{error}</span>
+      <button className="btn" onClick={load}>
+        <RefreshCw />
+        Retry
+      </button>
+    </div>
+  )
+  const sameOrg = info?.org && info.org === info.isp
+
   return (
     <div className="shell">
+      <a className="skip" href="#main">
+        Skip to content
+      </a>
       <header className="top">
         <div className="brand">
           <img src="/favicon.svg" alt="" />
           MyIP <b>Pro</b>
         </div>
-        <nav>
+        <h1 className="sr-only">MyIP Pro network diagnostics</h1>
+        <nav aria-label="Sections">
           {tabs.map(([id, title, Icon]) => (
             <button
               key={id}
               aria-current={activeTab === id ? 'page' : undefined}
-              onClick={() => setActiveTab(id)}
+              onClick={() => goTo(id)}
             >
-              <Icon />
+              <Icon aria-hidden="true" />
               {title}
             </button>
           ))}
         </nav>
+        <CommandMenu commands={commands} />
         <button
           className="btn"
           aria-pressed={hidden}
@@ -271,38 +484,33 @@ export default function App() {
         {speedRunning && activeTab !== 'speed' && (
           <button
             className="btn runPill"
-            onClick={() => setActiveTab('speed')}
+            onClick={() => goTo('speed')}
             title="Return to the running speed test"
           >
             <i className="signalDot" aria-hidden="true" />
             Speed test running
           </button>
         )}
-        <button className="btn" onClick={toggle} title="Switch theme">
+        <button
+          className="btn"
+          onClick={toggle}
+          aria-label={
+            theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'
+          }
+          title={
+            theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'
+          }
+        >
           {theme === 'dark' ? <Sun /> : <Moon />}
         </button>
       </header>
-      <CommandMenu
-        theme={theme}
-        onToggleTheme={toggle}
-        onSelectTab={setActiveTab}
-        onRefresh={() => {
-          setActiveTab('overview')
-          void load()
-        }}
-        onCopyIp={copy}
-      />
-      <main className="stack">
-        {error && (
-          <div className="notice" role="alert">
-            {error}
-            <button className="btn" onClick={load}>
-              Retry
-            </button>
-          </div>
-        )}
+      <p className="sr-only" aria-live="polite">
+        {announcement}
+      </p>
+      <main className="stack" id="main" tabIndex={-1}>
         {/* Kept mounted so a running test survives tab changes. */}
         <div className="view" hidden={activeTab !== 'speed'}>
+          <h2 className="sr-only">Speed test</h2>
           <Speed
             previous={history.items?.find(
               (row) =>
@@ -318,13 +526,16 @@ export default function App() {
               history.record(m)
             }}
             onPhase={setSpeedPhase}
+            control={speedControl}
+            historyOn={Boolean(history.items)}
           />
         </div>
         {activeTab !== 'speed' && (
           <div key={activeTab} className="view">
             {activeTab === 'overview' && (
               <>
-                <section className="hero">
+                {errorNotice}
+                <section className="hero" aria-label="Your public address">
                   <div className="identity">
                     <div className="eyebrow">
                       <span
@@ -338,21 +549,19 @@ export default function App() {
                             ' address'
                           : 'Address unavailable'}
                     </div>
-                    <h1
+                    <h2
                       className={
-                        loading
+                        'address ' +
+                        (loading
                           ? 'skeleton'
                           : !info?.ipv4 && !hidden
                             ? 'v6'
-                            : ''
+                            : '')
                       }
+                      aria-busy={loading}
                     >
-                      {loading
-                        ? ' '
-                        : hidden
-                          ? '•••.•••.•••.•••'
-                          : address || '—'}
-                    </h1>
+                      {loading ? ' ' : hidden ? 'Hidden' : address || '—'}
+                    </h2>
                     <div className="ip6">
                       {info?.ipv4 || !address ? 'IPv6' : 'IPv4'}{' '}
                       <code>
@@ -378,9 +587,15 @@ export default function App() {
                         <RefreshCw className={loading ? 'animate-spin' : ''} />
                         Refresh
                       </button>
+                      <ExportMenu
+                        info={info}
+                        metrics={reportMetrics}
+                        hidden={hidden}
+                        notify={showToast}
+                      />
                     </div>
                     <div className="place">
-                      <MapPin />
+                      <MapPin aria-hidden="true" />
                       <div>
                         <strong>
                           {hidden
@@ -396,6 +611,8 @@ export default function App() {
                       </div>
                       {!hidden && coords && (
                         <a
+                          className="mapLink"
+                          aria-label="View location on OpenStreetMap (opens in a new tab)"
                           title="View on OpenStreetMap"
                           target="_blank"
                           rel="noreferrer"
@@ -412,12 +629,21 @@ export default function App() {
                     </div>
                   </div>
                   <div className="map">
-                    <GlobeComponent
-                      key={String(hidden) + info?.fetchedAt}
-                      latitude={hidden ? null : (info?.latitude ?? null)}
-                      longitude={hidden ? null : (info?.longitude ?? null)}
-                    />
-                    <small>Drag to rotate · Double-click to reset</small>
+                    <Suspense fallback={<div className="planet" />}>
+                      <GlobeComponent
+                        key={String(hidden) + info?.fetchedAt}
+                        latitude={hidden ? null : (info?.latitude ?? null)}
+                        longitude={hidden ? null : (info?.longitude ?? null)}
+                      />
+                    </Suspense>
+                    <small>
+                      <span className="hintMouse">
+                        Drag to rotate · Double-click to reset
+                      </span>
+                      <span className="hintTouch">
+                        Drag to rotate · Double-tap to reset
+                      </span>
+                    </small>
                   </div>
                 </section>
                 <div className="cards">
@@ -428,7 +654,7 @@ export default function App() {
                     </h2>
                     {details([
                       ['Provider', info?.isp],
-                      ['Organization', info?.org],
+                      ...(sameOrg ? [] : [['Organization', info?.org]]),
                       ['ASN', info?.asn],
                       ['Timezone', info?.timezone],
                       [
@@ -440,6 +666,18 @@ export default function App() {
                             : 'Not flagged',
                       ],
                     ])}
+                    <details>
+                      <summary>What do these mean?</summary>
+                      <p>
+                        <b>Provider</b> is the company that owns your public
+                        address, usually your ISP or VPN. <b>ASN</b> is the
+                        network number it routes under. <b>Proxy / hosting</b>{' '}
+                        shows whether the address belongs to a data center,
+                        proxy or VPN, when the lookup service reports it.{' '}
+                        <b>IPv6</b> is the newer address format. Many networks
+                        have both.
+                      </p>
+                    </details>
                     {!hidden && coords && (
                       <button
                         className="link"
@@ -482,15 +720,14 @@ export default function App() {
                       </>
                     ) : (
                       <p>
-                        Run a test to chart response times and measure download
-                        and upload speeds.
+                        {loading
+                          ? 'Measuring response time…'
+                          : 'Run a test to chart response times and measure download and upload speeds.'}
                       </p>
                     )}
-                    <button
-                      className="link"
-                      onClick={() => setActiveTab('speed')}
-                    >
-                      Open speed test <ChevronRight />
+                    <button className="link" onClick={() => goTo('speed')}>
+                      {lastRun ? 'View speed results' : 'Run a speed test'}{' '}
+                      <ChevronRight />
                     </button>
                   </section>
                   <section className="card">
@@ -498,51 +735,56 @@ export default function App() {
                       <Monitor />
                       Device
                     </h2>
-                    {details([
-                      ['Browser', device.browser],
-                      ['System', device.os],
-                      ['Display', device.screen],
-                      ['Language', device.language],
+                    {details(
                       [
-                        'Touch',
-                        device.touchSupport ? 'Supported' : 'Not detected',
+                        ['Browser', device.browser],
+                        ['System', device.os],
+                        ['Display', device.screen],
                       ],
-                    ])}
+                      { privateData: false },
+                    )}
                     {!hidden && (
                       <details>
-                        <summary>More details</summary>
-                        {details([
+                        <summary>More device details</summary>
+                        {details(
                           [
-                            'CPU threads',
-                            String(device.hardwareConcurrency ?? 'Unknown'),
+                            ['Language', device.language],
+                            [
+                              'Touch',
+                              device.touchSupport
+                                ? 'Supported'
+                                : 'Not detected',
+                            ],
+                            [
+                              'CPU threads',
+                              String(device.hardwareConcurrency ?? 'Unknown'),
+                            ],
+                            ['Memory', device.deviceMemory],
+                            ['Platform', device.platform],
+                            ['User agent', device.userAgent],
                           ],
-                          ['Memory', device.deviceMemory],
-                          ['Platform', device.platform],
-                          ['User agent', device.userAgent],
-                        ])}
+                          { privateData: false },
+                        )}
                       </details>
                     )}
                   </section>
                 </div>
-                {info && (
-                  <Reports
-                    info={{ ...info, webrtc }}
-                    metrics={reportMetrics}
-                    hidden={hidden}
-                    notify={showToast}
-                  />
-                )}
               </>
             )}
             {activeTab === 'history' && (
               <History
                 history={history}
                 hidden={hidden}
-                info={info}
                 metrics={reportMetrics}
               />
             )}
-            {activeTab === 'dns' && <DnsBenchmarkPanel />}
+            {activeTab === 'dns' && (
+              <DnsBenchmarkPanel
+                results={dns}
+                testing={dnsTesting}
+                onRun={() => void runDns()}
+              />
+            )}
             {activeTab === 'cli' && (
               <CliExportPanel onCopied={() => showToast('Command copied')} />
             )}
@@ -568,11 +810,14 @@ export default function App() {
         </span>
         <details>
           <summary>About your data</summary>Lookups contact ipify, ipwho.is,
-          Cloudflare and Google. Hiding details masks this screen and downloads.
-          Network requests still expose your IP to providers. History is
-          optional and stored on this device. Map data from Natural Earth.
+          Cloudflare, Google, Quad9 and AdGuard. Hiding details masks this
+          screen and downloads. Network requests still expose your IP to those
+          providers. History is optional and stored on this device. Map data
+          from Natural Earth.
         </details>
-        <span>Ctrl / ⌘ K</span>
+        <span>
+          Press <kbd>C</kbd> to copy your IP
+        </span>
       </footer>
       <Toast visible={toastVisible} message={toastMessage} />
     </div>

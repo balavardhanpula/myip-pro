@@ -10,6 +10,7 @@ import {
   Waves,
   RotateCw,
   Check,
+  AlertTriangle,
 } from 'lucide-react'
 import {
   measureLatency,
@@ -18,6 +19,8 @@ import {
   uniqueId,
   type Metrics,
 } from '../lib/metrics'
+import { limits } from '../lib/sustained'
+import { loadedText, modeLabel } from '../lib/labels'
 export function Plot({ values }: { values: number[] }) {
   const low = Math.min(...values, 0),
     high = Math.max(...values, 10) * 1.15
@@ -75,18 +78,26 @@ export type Phase =
   | 'complete'
   | 'stopped'
   | 'failed'
+export type SpeedControl = { run: (full: boolean) => void }
+const PING_SAMPLES = 12
+const PING_GAP = 190
+const SETTLE = 850
 export function Speed({
   previous,
   data,
   set,
   done,
   onPhase,
+  control,
+  historyOn,
 }: {
   previous?: Previous
   data: Metrics
   set: (m: Metrics) => void
   done: (m: Metrics) => void
   onPhase?: (phase: Phase) => void
+  control?: { current: SpeedControl | null }
+  historyOn: boolean
 }) {
   const [review, reviewSet] = useState(true)
   const [phase, stage] = useState<Phase>(data.completed ? 'complete' : 'ready')
@@ -97,6 +108,7 @@ export function Speed({
   const controller = useRef<AbortController | null>(null)
   const running = ['ping', 'down', 'up'].includes(phase)
   const complete = phase === 'complete'
+  const full = data.mode !== 'Latency'
   const { latency, jitter } = stats(data.samples)
   const ping = phase === 'ping' || (complete && data.down == null)
   const reading = complete ? (data.down ?? latency) : live
@@ -126,6 +138,8 @@ export function Speed({
     stage('ping')
     show(null)
     advance(0)
+    usage(0)
+    probe(null)
     try {
       let m: Metrics = {
         samples: [],
@@ -135,13 +149,13 @@ export function Speed({
       set(m)
       // Untimed warm-up so connection setup is not counted as latency.
       await measureLatency(c.signal)
-      for (let i = 1; i <= 12; i++) {
+      for (let i = 1; i <= PING_SAMPLES; i++) {
         const ms = await measureLatency(c.signal)
         m = { ...m, samples: [...m.samples, ms] }
         set(m)
         show(ms)
-        advance(i / 12)
-        await pause(190, c.signal)
+        advance(i / PING_SAMPLES)
+        await pause(PING_GAP, c.signal)
       }
       if (full) {
         for (const kind of ['down', 'up'] as const) {
@@ -176,7 +190,7 @@ export function Speed({
           set(m)
           show(rate)
           advance(1)
-          await pause(850, c.signal)
+          await pause(SETTLE, c.signal)
         }
       }
       m = { ...m, completed: true }
@@ -189,15 +203,67 @@ export function Speed({
       c.abort()
     }
   }
+  // Lets the command menu start a test.
+  useEffect(() => {
+    if (!control) return
+    control.current = { run: (f) => void run(f) }
+    return () => {
+      control.current = null
+    }
+  })
   if (complete && review && data.down != null && data.up != null)
     return (
       <Results
         data={data}
         previous={previous}
+        historyOn={historyOn}
         back={() => reviewSet(false)}
         repeat={() => run(true)}
       />
     )
+
+  // Steps and an estimate of the time left.
+  const pingMs = (latency ?? 40) + PING_GAP
+  const phaseLeft = {
+    ping: (PING_SAMPLES - data.samples.length) * pingMs,
+    down: (1 - progress) * limits.down.duration + SETTLE,
+    up: (1 - progress) * limits.up.duration + SETTLE,
+  }
+  const order = full ? (['ping', 'down', 'up'] as const) : (['ping'] as const)
+  const at = order.indexOf(phase as 'ping')
+  const left = running
+    ? order
+        .slice(at)
+        .reduce(
+          (sum, step, i) =>
+            sum +
+            (i === 0
+              ? phaseLeft[step]
+              : step === 'down'
+                ? limits.down.duration + SETTLE
+                : limits.up.duration + SETTLE),
+          0,
+        )
+    : 0
+  const steps = order.map((step, i) => ({
+    step,
+    name: { ping: 'Latency', down: 'Download', up: 'Upload' }[step],
+    state:
+      complete || (running && i < at)
+        ? 'done'
+        : running && i === at
+          ? 'active'
+          : 'pending',
+    value:
+      step === 'ping'
+        ? latency != null && (complete || (running && i < at))
+          ? latency + ' ms'
+          : null
+        : data[step] != null && (complete || (running && i < at))
+          ? data[step] + ' Mbps'
+          : null,
+  }))
+
   const cards = [
     {
       name: 'Download',
@@ -228,6 +294,7 @@ export function Speed({
       unit: 'ms',
     },
   ]
+  const offline = typeof navigator !== 'undefined' && navigator.onLine === false
   return (
     <section className="instrument" data-phase={phase}>
       <div className="dialArea">
@@ -239,14 +306,21 @@ export function Speed({
             <Check />
           ) : running ? (
             <span className="signalDot" />
+          ) : phase === 'failed' ? (
+            <AlertTriangle />
           ) : null}
           {label}
+          {running && left > 0 && (
+            <small className="timeLeft">
+              · about {Math.max(1, Math.round(left / 1000))} s left
+            </small>
+          )}
         </div>
         <div className="dial">
           <Gauge
             value={running || complete ? reading : null}
             busy={running && reading === null}
-            ping={ping}
+            kind={ping ? 'ping' : phase === 'up' ? 'up' : 'down'}
           />
           {running || complete ? (
             <div className="readout">
@@ -259,13 +333,9 @@ export function Speed({
               <span>{ping ? 'ms' : 'Mbps'}</span>
             </div>
           ) : (
-            <button
-              className="launch"
-              onClick={() => run(true)}
-              aria-label="Run speed test"
-            >
-              <Play fill="currentColor" />
-              Start
+            <button className="launch" onClick={() => run(full)}>
+              {phase === 'failed' ? <RotateCw /> : <Play fill="currentColor" />}
+              {phase === 'failed' ? 'Retry' : 'Start'}
             </button>
           )}
           <div className="dialControls">
@@ -278,28 +348,56 @@ export function Speed({
                 Stop
               </button>
             ) : complete ? (
-              <button
-                className="btn"
-                onClick={() => run(data.mode !== 'Latency')}
-              >
+              <button className="btn" onClick={() => run(full)}>
                 <RotateCw />
                 Test again
               </button>
             ) : (
-              <button className="miniLink" onClick={() => run(false)}>
-                Latency only
+              <button className="miniLink" onClick={() => run(!full)}>
+                {full ? 'Latency only' : 'Run full test instead'}
               </button>
             )}
           </div>
         </div>
+        {(running || complete) && (
+          <ol className="steps" aria-label="Test progress">
+            {steps.map(({ step, name, state, value }) => (
+              <li key={step} data-state={state}>
+                {state === 'done' ? (
+                  <Check aria-hidden="true" />
+                ) : (
+                  <span className="stepDot" aria-hidden="true" />
+                )}
+                <span>
+                  {name}
+                  <small>
+                    {value ??
+                      (state === 'active'
+                        ? 'In progress'
+                        : state === 'pending'
+                          ? 'Waiting'
+                          : '')}
+                  </small>
+                </span>
+              </li>
+            ))}
+          </ol>
+        )}
         {running && (
-          <div className="meter">
+          <div
+            className="meter"
+            role="progressbar"
+            aria-label={label}
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={Math.round(progress * 100)}
+          >
             <div style={{ width: 100 * progress + '%' }} />
           </div>
         )}
-        <p>
+        <p role={phase === 'failed' ? 'alert' : undefined}>
           {phase === 'failed'
-            ? navigator.onLine === false
+            ? offline
               ? 'You appear to be offline. Reconnect and retry.'
               : 'Cloudflare did not complete the test. Check your connection and retry.'
             : phase === 'stopped'
@@ -315,7 +413,7 @@ export function Speed({
                       ? 'Checking latency…'
                       : loaded + ' ms under load')
                   : complete
-                    ? data.mode +
+                    ? modeLabel(data.mode) +
                       ' · ' +
                       (data.capped ? 'Data limit reached' : 'Cloudflare')
                     : 'Test server · Cloudflare'}
@@ -335,7 +433,7 @@ export function Speed({
                 <Icon />
                 {name}
               </span>
-              <strong>{value ?? '—'}</strong> {unit}
+              <strong>{value ?? '—'}</strong> {value != null && unit}
             </div>
           ))}
         </div>
@@ -343,12 +441,15 @@ export function Speed({
           <div className="loaded">
             <span>Latency under load</span>
             <span>
-              <ArrowDown />
-              {(phase === 'down' ? loaded : data.downLatency) ?? '—'} ms
+              <ArrowDown aria-label="Download" />
+              {loadedText(
+                phase === 'down' ? loaded : data.downLatency,
+                latency,
+              )}
             </span>
             <span>
-              <ArrowUp />
-              {(phase === 'up' ? loaded : data.upLatency) ?? '—'} ms
+              <ArrowUp aria-label="Upload" />
+              {loadedText(phase === 'up' ? loaded : data.upLatency, latency)}
             </span>
           </div>
         )}
@@ -361,36 +462,37 @@ export function Speed({
         <p>
           {complete
             ? data.mode === 'Advanced'
-              ? 'Loaded latency shows how long a request takes during each transfer. A dash means no probe completed.'
+              ? 'Loaded latency shows how long a request takes during each transfer, with the increase over idle in brackets. A dash means no probe completed.'
               : 'Times include browser and network overhead.'
             : 'The graph tracks each round trip. Jitter shows how much those times vary.'}
         </p>
         {complete && (
-          <button
-            className="miniLink"
-            onClick={() => run(data.mode === 'Latency')}
-          >
-            {data.mode === 'Latency'
-              ? 'Run full speed test'
-              : 'Test latency only'}
+          <button className="miniLink" onClick={() => run(!full)}>
+            {full ? 'Test latency only' : 'Run full speed test'}
           </button>
         )}
       </div>
     </section>
   )
 }
+const SCALES = {
+  ping: { max: 300, base: 10, ticks: [0, 10, 25, 50, 100, 200, 300] },
+  down: { max: 1000, base: 10, ticks: [0, 10, 25, 50, 100, 250, 500, 1000] },
+  // Uploads are usually much slower, so they get a finer scale.
+  up: { max: 500, base: 2, ticks: [0, 5, 10, 20, 50, 100, 200, 500] },
+}
 function Gauge({
   value,
   busy,
-  ping,
+  kind,
 }: {
   value: number | null
   busy: boolean
-  ping: boolean
+  kind: keyof typeof SCALES
 }) {
-  const max = ping ? 300 : 1000
+  const { max, base, ticks } = SCALES[kind]
   const ratio = (v: number) =>
-    Math.min(1, Math.log1p(v / 10) / Math.log1p(max / 10))
+    Math.min(1, Math.log1p(v / base) / Math.log1p(max / base))
   const tick = (i: number, r: number) => {
     const a = ((140 + i * 260) * Math.PI) / 180
     return { x: 180 + r * Math.cos(a), y: 180 + r * Math.sin(a) }
@@ -420,10 +522,7 @@ function Gauge({
           />
         )
       })}
-      {(ping
-        ? [0, 10, 25, 50, 100, 200, 300]
-        : [0, 10, 25, 50, 100, 250, 500, 1000]
-      ).map((v) => (
+      {ticks.map((v) => (
         <text
           key={v}
           {...tick(ratio(v), 124)}
@@ -435,17 +534,20 @@ function Gauge({
           {v}
         </text>
       ))}
-      <path
-        className={busy ? 'sweep' : 'fillArc'}
-        d={arc}
-        pathLength="100"
-        strokeDasharray="100"
-        strokeDashoffset={value == null ? 100 : 100 - 100 * ratio(value)}
-        strokeWidth="9"
-        fill="none"
-        stroke="currentColor"
-        strokeLinecap="round"
-      />
+      {/* No fill at all when idle: a round cap would paint a stray dot. */}
+      {(busy || (value != null && value > 0)) && (
+        <path
+          className={busy ? 'sweep' : 'fillArc'}
+          d={arc}
+          pathLength="100"
+          strokeDasharray="100"
+          strokeDashoffset={value == null ? 100 : 100 - 100 * ratio(value)}
+          strokeWidth="9"
+          fill="none"
+          stroke="currentColor"
+          strokeLinecap="round"
+        />
+      )}
     </svg>
   )
 }

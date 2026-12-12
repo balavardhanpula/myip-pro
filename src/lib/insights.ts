@@ -93,12 +93,12 @@ export function insights(m: Metrics) {
             ? 'Excellent'
             : 'Good'
     const reason = [
-      '25 Mbps down',
-      '15 Mbps down',
-      '10↓ / 3↑ Mbps, ≤60 ms idle, ≤15 ms jitter',
-      '5↓ / 5↑ Mbps, ≤100 ms idle, ≤25 ms jitter',
-      '10 Mbps up, ≤25 ms jitter',
-      '100 Mbps down',
+      'Needs 25 Mbps download',
+      'Needs 15 Mbps download',
+      'Needs 10 Mbps download, 3 Mbps upload, idle latency up to 60 ms and jitter up to 15 ms',
+      'Needs 5 Mbps download and upload, idle latency up to 100 ms and jitter up to 25 ms',
+      'Needs 10 Mbps upload and jitter up to 25 ms',
+      'Needs 100 Mbps download',
     ][i]
     return {
       name,

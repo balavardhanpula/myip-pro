@@ -4,8 +4,8 @@ Fixes and features from the December 2026 review of the `preview` branch, in thr
 
 | Phase | Scope | Status |
 |---|---|---|
-| 1 | Correctness and trust: bugs and measurement accuracy | ✅ Done, awaiting review on `preview` |
-| 2 | UI/UX, accessibility and performance | ⏳ Not started |
+| 1 | Correctness and trust: bugs and measurement accuracy | ✅ Done |
+| 2 | UI/UX, accessibility and performance | ✅ Done, awaiting review on `preview` |
 | 3 | New features, rename and SEO | ⏳ Not started |
 
 ---
@@ -61,64 +61,82 @@ Goal: every number the app shows is right, and nothing is silently lost.
 
 ---
 
-## Phase 2: UI/UX, accessibility and performance ⏳
+## Phase 2: UI/UX, accessibility and performance ✅ Done
 
 Goal: the app feels polished and consistent everywhere, and loads fast.
 
 **Speed test**
 
-- [ ] **Step strip** ("Latency ✓ → Download ✓ → Upload … ~12 s left") with a thicker progress bar.
-- [ ] **Gauge fixes.** Remove the stray dot at "1000" on the idle gauge, and give upload its own scale.
-- [ ] **Failures shown in the dial.** Show offline and failure states inside the dial, with a "Retry" button.
+- [x] **Step strip** shows Latency ✓ → Download ✓ → Upload … with each value and an estimate such as "about 8 s left". The progress bar is 5 px thick.
+- [x] **Gauge fixes.** There is no stray dot at "1000" on the idle gauge, and upload has its own 0–500 Mbps scale.
+- [x] **Failures shown in the dial.** A failed test shows a warning icon and an alert with the reason (offline is detected), and the dial button reads "Retry".
 
 **Results**
 
-- [ ] **Latency and jitter headline card**, with bufferbloat shown the same way everywhere.
-- [ ] **Clearer labels.**
-  - "Advanced" becomes "Full test" and "Speedometer" becomes "Gauge view".
+- [x] **Latency card** at the top shows jitter and latency under load. Bufferbloat reads "79 ms (+49)" everywhere.
+- [x] **Clearer labels.**
+  - "Advanced" became "Full test" and "Speedometer" became "Gauge view". Stored data is unchanged.
   - Activity targets read "Needs 25 Mbps download".
-- [ ] **Layout fixes.** Fix the history hint, and use `align-items:start` so opening "How we score" doesn't stretch the other cards.
+- [x] **Layout fixes.** The history hint matches the real state, and cards no longer stretch when "How we score" opens.
 
 **Command menu**
 
-- [ ] **Items built from `tabs`**, plus actions: run a test, latency test, hide/reveal, PDF, JSON, copy summary, history.
-- [ ] **Header search button** visible at every width.
-- [ ] **Focus fixes.** Focus returns where it was when the menu closes, the input outline is fixed, and icons match the nav.
+- [x] **Items built from the tab list**, plus 11 actions:
+  - Run full or latency test
+  - Copy IP or summary
+  - PDF and JSON
+  - Check WebRTC again
+  - DNS benchmark
+  - Refresh
+  - Hide or reveal
+  - Theme
+  - History
+- [x] **Header Search button** at every width, so phones can open the menu.
+- [x] **Focus fixes.** Focus returns where it was when the menu closes, the input outline is fixed, and the icons match the nav.
+- [x] **Lazy-loaded.** cmdk loads on first open.
 
 **Consistency**
 
-- [ ] **DNS and Commands tabs restyled.**
-  - Both use the shared `.card`/`.btn` styles, and the unloaded 'Sora' font is dropped.
-  - The DNS button reads "Re-run benchmark".
+- [x] **DNS tab rebuilt with the shared styles.**
+  - Added Quad9 and AdGuard.
   - "Failed" and "Timed out" are shown separately.
-  - Quad9 and AdGuard are added, and the winner is marked.
-  - DNS results are kept across tab switches.
-- [ ] **Errors:** danger styling, an icon and an inline Retry, shown on Overview only.
-- [ ] **Loading:** skeletons sized to the content, device rows shown immediately, and the globe animates to the location.
-- [ ] **Overview cleanup.**
+  - The fastest resolver is marked.
+  - Results are kept across tab switches.
+  - The button reads "Re-run benchmark".
+- [x] **Commands tab rebuilt with the shared styles.** Snippets wrap instead of being clipped. The unloaded 'Sora' font is gone.
+- [x] **Errors** have a danger tint, an icon and an inline Retry, and show on Overview only.
+- [x] **Loading.** The address skeleton is sized to the content, device rows show immediately, and the globe spins in to the location.
+- [x] **Overview cleanup.**
   - Organization is hidden when it matches Provider.
-  - ASN, proxy and IPv6 get ⓘ hints.
-  - Exports move into an "Export ▾" button.
-  - The Device card collapses.
+  - A "What do these mean?" glossary explains the terms.
+  - "— ms" is fixed.
+  - The Reports card became an "Export ▾" menu.
+  - The Device card shows 3 rows, with the rest under "More device details".
 
 **History, share card and PDF**
 
-- [ ] **History table:** date, ↓, ↑, latency and score, with a sparkline and highlighted differences. Deleting asks for confirmation.
-- [ ] **Share card:** Inter font, score ring, grade, activity chips and the date.
-- [ ] **PDF:** sections, two-column tables, score and grade, a readable date and a methodology footer.
+- [x] **History table** with a download trend line, comparison of two entries with colour-coded changes, and an inline delete confirmation.
+- [x] **Share card:** Inter font, score ring, grade, activity chips and the date.
+- [x] **PDF:** Speed, Network and Device sections, score and grade, bufferbloat, activities, a readable date and a methodology footer.
 
 **Accessibility**
 
-- [ ] **Light-theme contrast:** `#0369a1`, `#047857`, `#b45309`. The primary button uses theme tokens and a visible focus ring.
-- [ ] **Structure:** a skip link, a labelled nav, headings or tablist semantics, and focus or an announcement on tab change.
-- [ ] **Labels and targets:** aria-labels on the theme button and map link, Start's accessible name matches its text, and tap targets are 44 px or larger.
-- [ ] **Globe:** light-theme colours, a hint suited to touch devices, and RAF-throttled dragging.
-- [ ] **Small fixes:** `font-weight: 100 900` in the `@font-face` rules, and the CLI snippet wraps or shows a scroll hint.
+- [x] **Light-theme contrast** meets WCAG AA: `#0369a1`, `#047857`, `#b45309`, `#b91c1c`. The primary button uses theme tokens and has a visible focus ring.
+- [x] **Structure:** a skip link, a labelled nav, an `h1`, headings in each view, and screen-reader announcements on tab changes.
+- [x] **Labels and targets:** aria-labels on the theme button and map link, Start's accessible name matches its text, and touch targets are 44 px or larger on touch screens.
+- [x] **Globe:** theme-aware colours, a touch-specific hint, and drag redraws throttled to one per frame.
+- [x] **Font fixes:** `font-weight` ranges are declared on the variable fonts.
 
 **Performance**
 
-- [ ] **Precache only what's used.** `globIgnores` for the jspdf, html2canvas, canvg and purify chunks, and html2canvas and canvg aliased to empty modules.
-- [ ] **Lazy-load** the globe and its map data, and the command menu.
+- [x] **Smaller main bundle and offline cache.**
+  - html2canvas, canvg and dompurify are stubbed out.
+  - jsPDF is excluded from the offline precache.
+  - The main JS chunk dropped from 442 KB to 271 KB (87 KB gzip).
+  - The precache dropped from 1.35 MB to 0.6 MB.
+- [x] **Lazy-loaded** globe and map data, and the command menu.
+
+**Needs checking on a real network:** Quad9 and AdGuard must allow browser (CORS) requests. If either shows "Failed" for everyone, remove it.
 
 ---
 

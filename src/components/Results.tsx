@@ -16,6 +16,7 @@ import {
 } from 'lucide-react'
 import type { Metrics } from '../lib/metrics'
 import { insights, duration } from '../lib/insights'
+import { grade, loadedText, modeLabel, SITE } from '../lib/labels'
 import './results.css'
 export type Previous = {
   downloadMbps: number | null
@@ -104,46 +105,143 @@ function Calculator({ rate }: { rate: number }) {
     </section>
   )
 }
+const GRADE_COLORS: Record<string, string> = {
+  Excellent: '#34d399',
+  Good: '#34d399',
+  Fair: '#f7c269',
+  Limited: '#f87171',
+}
 async function share(data: Metrics, score: number, partial: boolean) {
+  // The canvas only uses Inter once it has loaded.
+  await Promise.all(
+    ['600 40px Inter', '450 20px Inter'].map((f) =>
+      document.fonts.load(f).catch(() => []),
+    ),
+  )
+  const W = 1200,
+    H = 630
   const canvas = document.createElement('canvas')
-  canvas.width = 1080
-  canvas.height = 630
+  canvas.width = W
+  canvas.height = H
   const ctx = canvas.getContext('2d')!
-  ctx.fillStyle = '#10171f'
-  ctx.fillRect(0, 0, 1080, 630)
+  ctx.fillStyle = '#0d131a'
+  ctx.fillRect(0, 0, W, H)
+  const glow = ctx.createRadialGradient(200, 330, 20, 200, 330, 420)
+  glow.addColorStop(0, 'rgba(86,220,250,0.16)')
+  glow.addColorStop(1, 'rgba(86,220,250,0)')
+  ctx.fillStyle = glow
+  ctx.fillRect(0, 0, W, H)
+  const font = (weight: number, size: number) =>
+    weight + ' ' + size + 'px Inter, system-ui, sans-serif'
   const write = (
     text: string,
     x: number,
     y: number,
     size: number,
     color = '#f1f5f9',
+    weight = 600,
+    align: CanvasTextAlign = 'left',
   ) => {
-    ctx.font = '600 ' + size + 'px sans-serif'
+    ctx.font = font(weight, size)
     ctx.fillStyle = color
+    ctx.textAlign = align
     ctx.fillText(text, x, y)
   }
-  write('MyIP Pro   /   ' + data.mode + ' test', 62, 83, 32, '#5bdffc')
-  write(score + ' / 100', 60, 225, 108)
+  // Header
+  write('MyIP Pro', 64, 84, 30, '#56dcfa', 650)
+  ctx.font = font(650, 30)
+  const brand = ctx.measureText('MyIP Pro').width
+  write('·  ' + modeLabel(data.mode), 64 + brand + 16, 84, 24, '#94a3b8', 500)
   write(
-    'Estimated connection quality' + (partial ? ' · Partial' : ''),
-    64,
-    280,
-    30,
-    '#afc0d2',
+    new Date().toLocaleDateString(undefined, {
+      year: 'numeric',
+      month: 'short',
+      day: 'numeric',
+    }),
+    W - 64,
+    84,
+    22,
+    '#94a3b8',
+    500,
+    'right',
   )
+  // Score ring
+  const cx = 210,
+    cy = 318,
+    r = 118
+  ctx.lineWidth = 16
+  ctx.lineCap = 'round'
+  ctx.strokeStyle = '#27313b'
+  ctx.beginPath()
+  ctx.arc(cx, cy, r, 0, Math.PI * 2)
+  ctx.stroke()
+  ctx.strokeStyle = '#56dcfa'
+  ctx.beginPath()
+  ctx.arc(cx, cy, r, -Math.PI / 2, -Math.PI / 2 + (Math.PI * 2 * score) / 100)
+  ctx.stroke()
+  write(String(score), cx, cy + 22, 78, '#f1f5f9', 650, 'center')
+  write('/ 100', cx, cy + 58, 20, '#94a3b8', 500, 'center')
+  write(
+    grade(score),
+    cx,
+    cy + r + 62,
+    30,
+    GRADE_COLORS[grade(score)],
+    600,
+    'center',
+  )
+  write(
+    partial ? 'Partial estimate' : 'Connection quality',
+    cx,
+    cy + r + 94,
+    19,
+    '#94a3b8',
+    450,
+    'center',
+  )
+  // Metrics
   const summary = insights(data)!
-  ;[
-    ['Download', data.down, 'Mbps'],
-    ['Upload', data.up, 'Mbps'],
-    ['Latency', summary.latency, 'ms'],
-    ['Jitter', summary.jitter, 'ms'],
-  ].forEach(([label, n, unit], i) => {
-    const x = 62 + 248 * i
-    write(String(label), x, 405, 29, '#afc0d2')
-    write(String(n), x, 465, 45)
-    write(String(unit), x, 502, 22, '#5bdffc')
+  ;(
+    [
+      ['Download', data.down, 'Mbps', '#56dcfa'],
+      ['Upload', data.up, 'Mbps', '#c4a5ff'],
+      ['Latency', summary.latency, 'ms', '#34d399'],
+      ['Jitter', summary.jitter, 'ms', '#f7c269'],
+    ] as const
+  ).forEach(([label, n, unit, color], i) => {
+    const x = 440 + (i % 2) * 360,
+      y = 200 + Math.floor(i / 2) * 150
+    write(label, x, y, 22, color, 550)
+    write(String(n ?? '—'), x, y + 62, 60, '#f1f5f9', 620)
+    ctx.font = font(620, 60)
+    const w = ctx.measureText(String(n ?? '—')).width
+    write(unit, x + w + 12, y + 62, 24, '#94a3b8', 500)
   })
-  write('ip.balavardhan.dev', 62, 586, 25, '#afc0d2')
+  // Activity chips, as many as fit.
+  const short: Record<string, string> = {
+    'Online gaming': 'Gaming',
+    'Video calls': 'Video calls',
+    'YouTube 4K': '4K video',
+  }
+  let x = 440
+  for (const a of summary.activities.filter((a) => a.name in short)) {
+    const text = short[a.name] + ' · ' + a.grade
+    ctx.font = font(550, 19)
+    const w = ctx.measureText(text).width + 36
+    if (x + w > W - 64) break
+    ctx.fillStyle = 'rgba(255,255,255,0.06)'
+    ctx.strokeStyle = GRADE_COLORS[a.grade]
+    ctx.lineWidth = 1.5
+    ctx.beginPath()
+    if (ctx.roundRect) ctx.roundRect(x, 494, w, 44, 22)
+    else ctx.rect(x, 494, w, 44)
+    ctx.fill()
+    ctx.stroke()
+    write(text, x + 18, 523, 19, '#e2e8f0', 550)
+    x += w + 12
+  }
+  write(SITE, 64, H - 42, 20, '#94a3b8', 500)
+  write('Cloudflare test server', W - 64, H - 42, 18, '#64748b', 450, 'right')
   const blob = await new Promise<Blob>((resolve, reject) =>
     canvas.toBlob((b) => (b ? resolve(b) : reject())),
   )
@@ -162,11 +260,13 @@ async function share(data: Metrics, score: number, partial: boolean) {
 export function Results({
   data,
   previous,
+  historyOn,
   back,
   repeat,
 }: {
   data: Metrics
   previous?: Previous
+  historyOn: boolean
   back: () => void
   repeat: () => void
 }) {
@@ -202,12 +302,12 @@ export function Results({
           Test complete
         </h2>
         <span>
-          {data.mode}
-          {data.capped ? ' · Data cap reached' : ''}
+          {modeLabel(data.mode)}
+          {data.capped ? ' · Data limit reached' : ''}
         </span>
         <button className="btn" onClick={back}>
           <Gauge />
-          Speedometer
+          Gauge view
         </button>
         <button
           className="btn"
@@ -254,13 +354,7 @@ export function Results({
             <h3>Connection quality</h3>
             <p>
               {partial ? 'Partial estimate' : 'Estimated score'} ·{' '}
-              {score >= 80
-                ? 'Excellent'
-                : score >= 60
-                  ? 'Good'
-                  : score >= 40
-                    ? 'Fair'
-                    : 'Limited'}
+              {grade(score)}
             </p>
             <details>
               <summary>How we score</summary>
@@ -302,6 +396,30 @@ export function Results({
             </section>
           )
         })}
+        <section className="transfer latencyCard">
+          <h3>
+            <Activity />
+            Latency
+          </h3>
+          <strong>{latency}</strong> ms
+          <dl>
+            <div>
+              <dt>Jitter</dt>
+              <dd>{jitter} ms</dd>
+            </div>
+            <div>
+              <dt>Under load ↓</dt>
+              <dd>{loadedText(data.downLatency, latency)}</dd>
+            </div>
+            <div>
+              <dt>Under load ↑</dt>
+              <dd>{loadedText(data.upLatency, latency)}</dd>
+            </div>
+          </dl>
+          {previous?.latencyMs != null && (
+            <p>{delta(latency, previous.latencyMs)} vs previous (ms)</p>
+          )}
+        </section>
       </div>
       <div className="resultLower">
         <section className="uses">
@@ -337,12 +455,7 @@ export function Results({
               Bufferbloat <b data-grade={load}>{load}</b>
             </h3>
             <p>
-              Idle {latency} ms · Jitter {jitter} ms{' '}
-              {previous?.latencyMs != null
-                ? ' · ' +
-                  delta(latency, previous.latencyMs) +
-                  ' vs previous idle (ms)'
-                : ''}
+              Extra delay while the connection is busy, over {latency} ms idle.
             </p>
             {extra.map((value, i) => (
               <div className="delay" key={i}>
@@ -352,7 +465,9 @@ export function Results({
                     style={{ width: Math.min(100, (value ?? 0) / 1.5) + '%' }}
                   />
                 </div>
-                {value == null ? 'No sample' : '+' + value + ' ms'}
+                {value == null
+                  ? 'No sample'
+                  : loadedText(i ? data.upLatency : data.downLatency, latency)}
               </div>
             ))}
             <p>{talk}</p>
@@ -371,10 +486,14 @@ export function Results({
       </div>
       <div className="resultNote">
         {previous
-          ? 'Comparisons use the last saved ' +
-            data.mode +
-            ' test on this device.'
-          : 'Enable History and finish two tests in the same mode to compare results.'}
+          ? 'Comparisons use your last saved ' +
+            modeLabel(data.mode).toLowerCase() +
+            ' on this device.'
+          : historyOn
+            ? 'Run another ' +
+              modeLabel(data.mode).toLowerCase() +
+              ' to compare results.'
+            : 'Turn on History to compare future tests on this device.'}
       </div>
     </div>
   )

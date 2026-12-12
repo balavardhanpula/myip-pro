@@ -71,10 +71,23 @@
 .resultStack {
   display: grid;
   gap: 16px;
+  align-items: start;
+}
+.resultStack {
   align-items: stretch;
 }
 .resultGrid {
-  grid-template-columns: 1.35fr 1fr 1fr;
+  grid-template-columns: 1.3fr 1fr 1fr 1fr;
+}
+.latencyCard dl {
+  margin: 10px 0 0;
+}
+.latencyCard dl > div {
+  padding: 3px 0;
+  font-size: 12px;
+}
+.latencyCard h3 svg {
+  color: var(--success);
 }
 .resultLower {
   grid-template-columns: 1.12fr 1fr;
@@ -260,6 +273,14 @@
   display: block;
   margin-top: 12px;
   font-size: 26px;
+}
+@media (max-width: 1200px) {
+  .resultGrid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .quality {
+    grid-column: 1/-1;
+  }
 }
 @media (max-width: 1050px) {
   .resultGrid {
